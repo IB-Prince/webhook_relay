@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -20,7 +21,8 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.util.Assert;
+
+import com.webhookrelay.settings.InvalidSettingException;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -42,6 +44,10 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers("/actuator/health/**")
 				.permitAll()
+				.requestMatchers(HttpMethod.POST, "/ingest/*") // protected by the event signature instead
+				.permitAll()
+				.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
+				.permitAll()
 				.requestMatchers("/api/**")
 				.authenticated()
 				.anyRequest()
@@ -52,7 +58,10 @@ public class SecurityConfig {
 	@Bean
 	public UserDetailsService adminUser(@Value("${relay.admin.username}") String username,
 			@Value("${relay.admin.password:}") String password) {
-		Assert.isTrue(password.length() >= 12, "RELAY_ADMIN_PASSWORD must be set to at least 12 characters");
+		if (password.length() < 12) {
+			throw new InvalidSettingException("RELAY_ADMIN_PASSWORD must have at least 12 characters, but it has "
+					+ password.length() + ".");
+		}
 		var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
 		return new InMemoryUserDetailsManager(
 				User.withUsername(username).password(encoder.encode(password)).roles("ADMIN").build());

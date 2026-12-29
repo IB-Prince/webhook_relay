@@ -15,8 +15,12 @@ logging:
   structured:
     format:
       console: ecs
+  level:
+    # Startup failures are reported once, at the end, instead of also as a long warning here.
+    org.springframework.boot.web.server.servlet.context.AnnotationConfigServletWebServerApplicationContext: error
+    org.springframework.context.annotation.AnnotationConfigApplicationContext: error
 
-# The password has no default: set RELAY_ADMIN_PASSWORD.
+# Two settings have no default: RELAY_ADMIN_PASSWORD and RELAY_ENCRYPTION_KEY.
 relay:
   admin:
     username: admin
