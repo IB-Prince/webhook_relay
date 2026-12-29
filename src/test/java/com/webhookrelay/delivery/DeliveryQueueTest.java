@@ -1,0 +1,189 @@
+package com.webhookrelay.delivery;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.webhookrelay.TestcontainersConfiguration;
+
+/** The queue rules, tested on real PostgreSQL with the background worker turned off. */
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+class DeliveryQueueTest {
+
+	@Autowired
+	DeliveryQueue queue;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	@Autowired
+	PlatformTransactionManager transactions;
+
+	/** Also afterwards, because other test classes can share this database. */
+	@BeforeEach
+	@AfterEach
+	void emptyTheQueue() {
+		jdbc.sql("TRUNCATE source CASCADE").update();
+	}
+
+	@Test
+	void eightWorkersNeverClaimTheSameDelivery() throws Exception {
+		insertDeliveries(400);
+		var start = new CountDownLatch(1);
+		List<Future<List<UUID>>> workers = new ArrayList<>();
+		try (var executor = Executors.newFixedThreadPool(8)) {
+			for (int i = 0; i < 8; i++) {
+				workers.add(executor.submit(() -> {
+					start.await();
+					List<UUID> claimed = new ArrayList<>();
+					Optional<ClaimedDelivery> next;
+					while ((next = queue.claim()).isPresent()) {
+						claimed.add(next.get().id());
+					}
+					return claimed;
+				}));
+			}
+			start.countDown();
+		}
+		List<UUID> all = new ArrayList<>();
+		for (var worker : workers) {
+			all.addAll(worker.get());
+		}
+		assertThat(all).hasSize(400).doesNotHaveDuplicates();
+	}
+
+	@Test
+	void aSecondWorkerSkipsALockedDeliveryInsteadOfWaiting() {
+		insertDeliveries(1);
+		new TransactionTemplate(transactions).executeWithoutResult((tx) -> {
+			assertThat(queue.claim()).isPresent(); // not committed yet, so the row is still locked
+			var other = CompletableFuture.supplyAsync(queue::claim).orTimeout(5, TimeUnit.SECONDS).join();
+			assertThat(other).isEmpty();
+		});
+	}
+
+	@Test
+	void claimCarriesEverythingNeededToSend() {
+		insertDeliveries(1);
+		var delivery = queue.claim().orElseThrow();
+		assertThat(delivery.attemptCount()).isEqualTo(1);
+		assertThat(delivery.url()).isEqualTo("https://example.com/hook");
+		assertThat(delivery.externalId()).isEqualTo("evt_1");
+		assertThat(delivery.contentType()).isEqualTo("application/json");
+		assertThat(delivery.body()).isEqualTo("{}".getBytes());
+		assertThat(attempts()).containsExactly("1:IN_PROGRESS");
+	}
+
+	@Test
+	void successIsFinal() {
+		insertDeliveries(1);
+		assertThat(queue.succeed(queue.claim().orElseThrow(), 204)).isTrue();
+		assertThat(status()).isEqualTo("SUCCEEDED");
+		assertThat(attempts()).containsExactly("1:SUCCEEDED");
+		assertThat(queue.claim()).isEmpty();
+	}
+
+	@Test
+	void failureWaitsBeforeTheNextAttempt() {
+		insertDeliveries(1);
+		assertThat(queue.fail(queue.claim().orElseThrow(), 500, "HTTP 500", Duration.ofMinutes(1))).isTrue();
+		assertThat(status()).isEqualTo("PENDING");
+		assertThat(queue.claim()).isEmpty();
+
+		jdbc.sql("UPDATE delivery SET next_attempt_at = next_attempt_at - interval '61 seconds'").update();
+		assertThat(queue.claim().orElseThrow().attemptCount()).isEqualTo(2);
+		assertThat(attempts()).containsExactly("1:FAILED", "2:IN_PROGRESS");
+	}
+
+	@Test
+	void eighthFailureMovesTheDeliveryToTheDeadLetterList() {
+		insertDeliveries(1);
+		for (int i = 1; i <= 8; i++) {
+			assertThat(status()).isEqualTo("PENDING");
+			queue.fail(queue.claim().orElseThrow(), null, "timeout", Duration.ZERO);
+		}
+		assertThat(status()).isEqualTo("DEAD");
+		assertThat(queue.claim()).isEmpty();
+		assertThat(attempts()).hasSize(8);
+	}
+
+	@Test
+	void aRunningDeliveryIsNotRecovered() {
+		insertDeliveries(1);
+		queue.claim();
+		assertThat(queue.recoverExpired()).isZero();
+		assertThat(status()).isEqualTo("IN_PROGRESS");
+	}
+
+	@Test
+	void aCrashedWorkersDeliveryIsRecoveredAndItsLateResultIsIgnored() {
+		insertDeliveries(1);
+		var crashed = queue.claim().orElseThrow();
+		expireLease();
+		assertThat(queue.recoverExpired()).isEqualTo(1);
+		var recovered = queue.claim().orElseThrow();
+		assertThat(recovered.id()).isEqualTo(crashed.id());
+
+		assertThat(queue.succeed(crashed, 200)).isFalse();
+		assertThat(queue.fail(crashed, 500, "late", Duration.ZERO)).isFalse();
+		assertThat(status()).isEqualTo("IN_PROGRESS");
+		assertThat(attempts()).containsExactly("1:ABANDONED", "2:IN_PROGRESS");
+		assertThat(queue.succeed(recovered, 200)).isTrue();
+	}
+
+	@Test
+	void aCrashOnTheLastAttemptEndsInTheDeadLetterList() {
+		insertDeliveries(1);
+		jdbc.sql("UPDATE delivery SET attempt_count = 7").update();
+		queue.claim();
+		expireLease();
+		queue.recoverExpired();
+		assertThat(status()).isEqualTo("DEAD");
+		assertThat(attempts()).containsExactly("8:ABANDONED");
+	}
+
+	private void insertDeliveries(int count) {
+		jdbc.sql("""
+				WITH s AS (INSERT INTO source (name, signing_secret) VALUES ('shop', '\\x01') RETURNING id),
+				d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/hook' FROM s RETURNING id),
+				e AS (INSERT INTO event (source_id, external_id, content_type, body)
+				      SELECT s.id, 'evt_' || n, 'application/json', '{}' FROM s, generate_series(1, ?) n RETURNING id)
+				INSERT INTO delivery (event_id, destination_id) SELECT e.id, d.id FROM e, d
+				""").param(count).update();
+	}
+
+	private void expireLease() {
+		jdbc.sql("UPDATE delivery SET lease_until = now() - interval '1 second'").update();
+	}
+
+	private String status() {
+		return jdbc.sql("SELECT status FROM delivery").query(String.class).single();
+	}
+
+	private List<String> attempts() {
+		return jdbc.sql("SELECT attempt_no || ':' || outcome FROM delivery_attempt ORDER BY attempt_no")
+			.query(String.class)
+			.list();
+	}
+
+}

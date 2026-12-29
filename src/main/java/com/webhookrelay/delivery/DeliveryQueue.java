@@ -1,0 +1,114 @@
+package com.webhookrelay.delivery;
+
+import java.time.Duration;
+import java.util.Optional;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+
+/**
+ * The delivery table used as a queue. Each method is one SQL statement, so it either happens completely or not at all,
+ * and no row stays locked while a request is being sent. All times come from the database clock.
+ */
+@Component
+class DeliveryQueue {
+
+	static final int MAX_ATTEMPTS = 8;
+
+	/** Must stay well above the time limit for sending, or a slow delivery would be mistaken for a crashed one. */
+	static final Duration LEASE = Duration.ofSeconds(60);
+
+	private final JdbcClient jdbc;
+
+	DeliveryQueue(JdbcClient jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	/** Takes the delivery that has been due longest. SKIP LOCKED makes workers pass over rows another is claiming. */
+	Optional<ClaimedDelivery> claim() {
+		return jdbc.sql("""
+				WITH due AS (
+				    SELECT id FROM delivery
+				    WHERE status = 'PENDING' AND next_attempt_at <= now()
+				    ORDER BY next_attempt_at
+				    LIMIT 1
+				    FOR UPDATE SKIP LOCKED
+				), claimed AS (
+				    UPDATE delivery d
+				    SET status = 'IN_PROGRESS', attempt_count = attempt_count + 1,
+				        lease_token = gen_random_uuid(), lease_until = now() + :leaseSeconds * interval '1 second'
+				    FROM due WHERE d.id = due.id
+				    RETURNING d.*
+				), attempt AS (
+				    INSERT INTO delivery_attempt (delivery_id, run, attempt_no)
+				    SELECT id, run, attempt_count FROM claimed
+				)
+				SELECT c.id, c.lease_token, c.run, c.attempt_count, e.source_id, dest.url, e.external_id, e.content_type,
+				       e.body
+				FROM claimed c
+				JOIN event e ON e.id = c.event_id
+				JOIN destination dest ON dest.id = c.destination_id
+				""").param("leaseSeconds", LEASE.toSeconds()).query(ClaimedDelivery.class).optional();
+	}
+
+	/** @return false if the lease was lost, in which case nothing is changed */
+	boolean succeed(ClaimedDelivery delivery, int httpStatus) {
+		return finish(delivery, "SUCCEEDED", Duration.ZERO, "SUCCEEDED", httpStatus, null);
+	}
+
+	/** @return false if the lease was lost, in which case nothing is changed */
+	boolean fail(ClaimedDelivery delivery, Integer httpStatus, String error, Duration retryIn) {
+		String status = (delivery.attemptCount() >= MAX_ATTEMPTS) ? "DEAD" : "PENDING";
+		return finish(delivery, status, retryIn, "FAILED", httpStatus, error);
+	}
+
+	private boolean finish(ClaimedDelivery delivery, String status, Duration retryIn, String outcome,
+			Integer httpStatus, String error) {
+		return jdbc.sql("""
+				WITH finished AS (
+				    UPDATE delivery
+				    SET status = :status, lease_token = NULL, lease_until = NULL,
+				        next_attempt_at = now() + :retryMillis * interval '1 millisecond'
+				    WHERE id = :id AND lease_token = :leaseToken
+				    RETURNING id, run, attempt_count
+				)
+				UPDATE delivery_attempt a
+				SET outcome = :outcome, http_status = :httpStatus, error = :error, finished_at = now()
+				FROM finished f
+				WHERE a.delivery_id = f.id AND a.run = f.run AND a.attempt_no = f.attempt_count
+				""")
+			.param("status", status)
+			.param("retryMillis", retryIn.toMillis())
+			.param("id", delivery.id())
+			.param("leaseToken", delivery.leaseToken())
+			.param("outcome", outcome)
+			.param("httpStatus", httpStatus, java.sql.Types.INTEGER)
+			.param("error", error, java.sql.Types.VARCHAR)
+			.update() == 1;
+	}
+
+	/**
+	 * Releases deliveries whose worker disappeared. We cannot know whether the destination received them, so they are
+	 * sent again: delivery is at least once.
+	 */
+	int recoverExpired() {
+		return jdbc.sql("""
+				WITH expired AS (
+				    SELECT id FROM delivery
+				    WHERE status = 'IN_PROGRESS' AND lease_until < now()
+				    FOR UPDATE SKIP LOCKED
+				), released AS (
+				    UPDATE delivery d
+				    SET status = CASE WHEN attempt_count >= :max THEN 'DEAD' ELSE 'PENDING' END,
+				        lease_token = NULL, lease_until = NULL, next_attempt_at = now()
+				    FROM expired WHERE d.id = expired.id
+				    RETURNING d.id, d.run, d.attempt_count
+				)
+				UPDATE delivery_attempt a
+				SET outcome = 'ABANDONED', finished_at = now(), error = 'The worker stopped before saving a result'
+				FROM released r
+				WHERE a.delivery_id = r.id AND a.run = r.run AND a.attempt_no = r.attempt_count
+				""").param("max", MAX_ATTEMPTS).update();
+	}
+
+}
