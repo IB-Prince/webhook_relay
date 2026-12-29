@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: webhook-relay
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  mvc:
+    problemdetails:
+      enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+# The password has no default: set RELAY_ADMIN_PASSWORD.
+relay:
+  admin:
+    username: admin

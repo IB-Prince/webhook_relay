@@ -1,0 +1,5 @@
+# Merged over src/main/resources/application.yaml. Test-only credentials.
+relay:
+  admin:
+    username: admin
+    password: test-only-password
