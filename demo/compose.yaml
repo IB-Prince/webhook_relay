@@ -1,0 +1,24 @@
+# Added to ../compose.yaml by run.sh. For the demo only.
+services:
+  app:
+    environment:
+      # The demo receiver is on Docker's private network, which is blocked by default.
+      RELAY_ALLOWED_PRIVATE_ADDRESSES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      # The normal value is 30s, which spreads eight attempts over hours.
+      RELAY_RETRY_BASE_DELAY: 10ms
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 2s
+      retries: 60
+
+  demo:
+    image: eclipse-temurin:21-jdk
+    command: ["java", "/demo/Demo.java"]
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      RELAY_URL: http://app:8080
+      RELAY_ADMIN_PASSWORD: ${RELAY_ADMIN_PASSWORD}
+    volumes:
+      - ./demo:/demo:ro
