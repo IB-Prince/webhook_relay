@@ -1,0 +1,135 @@
+package com.webhookrelay.delivery;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.IntUnaryOperator;
+
+import com.jayway.jsonpath.JsonPath;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import com.webhookrelay.TestcontainersConfiguration;
+import com.webhookrelay.event.WebhookSignature;
+
+/** The whole path: signed event in, background worker, request out to a real local server. */
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
+		properties = { "relay.worker.enabled=true", "relay.worker.poll-interval=20ms", "relay.retry-base-delay=1ms",
+				"relay.allowed-private-addresses=127.0.0.0/8" })
+@Import(TestcontainersConfiguration.class)
+class DeliveryTest {
+
+	private static final HttpClient http = HttpClient.newHttpClient();
+
+	@LocalServerPort
+	int port;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	private final List<String> received = new CopyOnWriteArrayList<>();
+
+	private HttpServer destination;
+
+	private String eventId;
+
+	@AfterEach
+	void stopDestination() {
+		destination.stop(0);
+	}
+
+	@Test
+	void aDestinationThatFailsTwiceAndRecoversReceivesTheEvent() throws Exception {
+		sendEventTo((request) -> (request <= 2) ? 500 : 200);
+		awaitStatus("SUCCEEDED");
+		assertThat(received).containsExactly("evt_1:hello", "evt_1:hello", "evt_1:hello");
+		assertThat(attempts()).containsExactly("1:FAILED:500", "2:FAILED:500", "3:SUCCEEDED:200");
+	}
+
+	@Test
+	void aDestinationThatNeverRecoversGetsEightAttemptsThenDeadLetter() throws Exception {
+		sendEventTo((request) -> 503);
+		awaitStatus("DEAD");
+		assertThat(received).hasSize(8);
+		assertThat(attempts()).hasSize(8).allMatch((attempt) -> attempt.endsWith(":FAILED:503"));
+	}
+
+	private void sendEventTo(IntUnaryOperator statusForRequest) throws Exception {
+		destination = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+		destination.createContext("/", (exchange) -> {
+			received.add(exchange.getRequestHeaders().getFirst("webhook-id") + ":"
+					+ new String(exchange.getRequestBody().readAllBytes(), UTF_8));
+			exchange.sendResponseHeaders(statusForRequest.applyAsInt(received.size()), -1);
+			exchange.close();
+		});
+		destination.start();
+
+		String source = api("/api/sources", "{\"name\": \"" + UUID.randomUUID() + "\"}");
+		String id = JsonPath.read(source, "$.id");
+		byte[] key = Base64.getDecoder()
+			.decode(JsonPath.<String>read(source, "$.signingSecret").substring("whsec_".length()));
+		api("/api/sources/" + id + "/destinations",
+				"{\"url\": \"http://127.0.0.1:" + destination.getAddress().getPort() + "/hook\"}");
+
+		long now = Instant.now().getEpochSecond();
+		var response = http.send(HttpRequest.newBuilder(uri("/ingest/" + id))
+			.header("webhook-id", "evt_1")
+			.header("webhook-timestamp", "" + now)
+			.header("webhook-signature", WebhookSignature.sign(key, "evt_1", now, "hello".getBytes(UTF_8)))
+			.POST(HttpRequest.BodyPublishers.ofString("hello"))
+			.build(), BodyHandlers.ofString());
+		assertThat(response.statusCode()).isEqualTo(202);
+		eventId = JsonPath.read(response.body(), "$.eventId");
+	}
+
+	private void awaitStatus(String status) {
+		await().atMost(Duration.ofSeconds(20))
+			.untilAsserted(() -> assertThat(jdbc.sql("SELECT status FROM delivery WHERE event_id = ?::uuid")
+				.param(eventId)
+				.query(String.class)
+				.single()).isEqualTo(status));
+	}
+
+	private List<String> attempts() {
+		return jdbc.sql("""
+				SELECT attempt_no || ':' || outcome || ':' || http_status FROM delivery_attempt a
+				JOIN delivery d ON d.id = a.delivery_id WHERE d.event_id = ?::uuid ORDER BY attempt_no
+				""").param(eventId).query(String.class).list();
+	}
+
+	private String api(String path, String json) throws Exception {
+		String credentials = Base64.getEncoder().encodeToString("admin:test-only-password".getBytes(UTF_8));
+		var response = http.send(HttpRequest.newBuilder(uri(path))
+			.header("authorization", "Basic " + credentials)
+			.header("content-type", "application/json")
+			.POST(HttpRequest.BodyPublishers.ofString(json))
+			.build(), BodyHandlers.ofString());
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+		return response.body();
+	}
+
+	private URI uri(String path) {
+		return URI.create("http://localhost:" + port + path);
+	}
+
+}

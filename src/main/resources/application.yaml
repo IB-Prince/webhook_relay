@@ -7,6 +7,10 @@ spring:
       ddl-auto: validate
     properties:
       hibernate.jdbc.time_zone: UTC
+  task:
+    scheduling:
+      pool:
+        size: 2 # so crash recovery still runs while the worker is busy
   mvc:
     problemdetails:
       enabled: true
