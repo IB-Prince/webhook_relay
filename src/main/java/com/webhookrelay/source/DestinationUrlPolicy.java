@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Gives an early, clear error for unusable URLs. This is not the real protection: DNS can change after this check, so
- * the HTTP client must apply the same filter each time it connects.
+ * the sender applies the same filter each time it connects.
  */
 @Component
 class DestinationUrlPolicy {

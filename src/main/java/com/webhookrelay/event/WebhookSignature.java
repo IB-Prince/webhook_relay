@@ -11,14 +11,14 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /** The Standard Webhooks scheme: HMAC-SHA256 over "id.timestamp.body". */
-final class WebhookSignature {
+public final class WebhookSignature {
 
 	private static final long TOLERANCE_SECONDS = 300;
 
 	private WebhookSignature() {
 	}
 
-	static String sign(byte[] key, String id, long timestamp, byte[] body) {
+	public static String sign(byte[] key, String id, long timestamp, byte[] body) {
 		try {
 			Mac mac = Mac.getInstance("HmacSHA256");
 			mac.init(new SecretKeySpec(key, "HmacSHA256"));
