@@ -6,6 +6,11 @@ import java.time.Instant;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -40,11 +45,23 @@ class IngestController {
 	@Operation(summary = "Receive a signed event",
 			description = "The body can have any content type, up to 1 MiB. Repeating an event ID is safe: it returns 202 "
 					+ "with duplicate = true and nothing new is stored.")
-	Accepted receive(@PathVariable UUID sourceId, @RequestHeader(name = "webhook-id", defaultValue = "") String id,
+	@RequestBody(required = true, content = @Content(mediaType = "*/*", schema = @Schema(type = "string")))
+	@ApiResponse(responseCode = "202", description = "Stored, or already stored earlier")
+	@ApiResponse(responseCode = "400", description = "Unusable webhook-id", content = @Content)
+	@ApiResponse(responseCode = "401", content = @Content,
+			description = "Unknown source, invalid signature, or timestamp more than 5 minutes from now")
+	@ApiResponse(responseCode = "413", description = "Body larger than 1 MiB", content = @Content)
+	Accepted receive(@PathVariable UUID sourceId,
+			@Parameter(required = true, description = "Unique per event: letters, digits, hyphens and underscores") //
+			@RequestHeader(name = "webhook-id", defaultValue = "") String id,
+			@Parameter(required = true, description = "Unix time in seconds") //
 			@RequestHeader(name = "webhook-timestamp", defaultValue = "") String timestamp,
+			@Parameter(required = true,
+					description = "v1, then a comma, then the base64 HMAC-SHA256 of id.timestamp.body") //
 			@RequestHeader(name = "webhook-signature", defaultValue = "") String signature,
-			@RequestHeader(name = HttpHeaders.CONTENT_TYPE, required = false) String contentType, InputStream input)
-			throws IOException {
+			@Parameter(hidden = true) //
+			@RequestHeader(name = HttpHeaders.CONTENT_TYPE, required = false) String contentType,
+			@Parameter(hidden = true) InputStream input) throws IOException {
 		if (id.isEmpty() || timestamp.isEmpty() || signature.isEmpty()) {
 			throw unauthorized();
 		}
