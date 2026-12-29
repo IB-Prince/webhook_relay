@@ -1,0 +1,140 @@
+# Webhook Relay
+
+Receives signed webhooks, stores them in PostgreSQL and delivers them to other URLs, with retries. If a destination is
+down, the event waits and is sent again instead of being lost.
+
+Built with Java 21, Spring Boot 4.2 and PostgreSQL 18. PostgreSQL is also the queue, so there is no message broker.
+
+## Try the demo
+
+You need Docker with Compose, and a Unix-style shell.
+
+```bash
+sh demo/run.sh
+```
+
+This starts a separate copy with throwaway passwords, prints a dashboard login and sends five requests: a normal event, a
+duplicate, a changed one that is rejected, one whose receiver recovers, and one that ends as a dead letter for you to
+replay. Ctrl+C removes everything. If port 8095 is taken, use `DEMO_PORT=9000 sh demo/run.sh`.
+
+## Delivery is at least once
+
+**A destination can receive the same event more than once.** If the relay stops after a destination accepts an event but
+before the result is saved, it cannot know the event arrived, so it sends it again. Slow answers and manual replays can
+also cause repeats.
+
+Every receiver should therefore:
+
+1. Check `webhook-signature` and `webhook-timestamp`.
+2. Ignore a `webhook-id` it has already handled. The ID stays the same for every retry and replay.
+3. Answer with a 2xx status within 15 seconds.
+
+[`demo/Demo.java`](demo/Demo.java) contains a small receiver that does this. Events can also arrive out of order.
+
+## Run it
+
+```bash
+cp .env.example .env
+```
+
+Fill in `.env`:
+
+| Setting | Value |
+|---|---|
+| `POSTGRES_PASSWORD` | Choose it before the first start; PostgreSQL keeps the first one |
+| `RELAY_ADMIN_USERNAME` | `admin` unless you change it |
+| `RELAY_ADMIN_PASSWORD` | At least 12 characters |
+| `RELAY_ENCRYPTION_KEY` | Output of `openssl rand -hex 32`. Back it up: without it, stored signing secrets cannot be read |
+| `RELAY_PORT` | Port on your computer, 8080 by default |
+| `RELAY_ALLOWED_PRIVATE_ADDRESSES` | Empty by default. Private networks that destinations may use, such as `172.30.0.0/16` |
+
+Then start it:
+
+```bash
+docker compose up --build
+```
+
+- Dashboard: `http://localhost:8080`
+- API documentation: `http://localhost:8080/swagger-ui.html`
+- Health: `http://localhost:8080/actuator/health`
+
+The port is open only to your own computer. Put a proxy with HTTPS in front before exposing it.
+
+## Send an event
+
+Create a source and give it a destination. The signing secret is shown only in the first response.
+
+```bash
+curl -u admin -H 'content-type: application/json' -d '{"name":"shop"}' \
+  http://localhost:8080/api/sources
+
+curl -u admin -H 'content-type: application/json' -d '{"url":"https://example.com/hook"}' \
+  http://localhost:8080/api/sources/SOURCE_ID/destinations
+```
+
+Then sign and send. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com/): HMAC-SHA256 over
+`id.timestamp.body`, using the bytes after `whsec_` as the key.
+
+```bash
+SOURCE_ID='...'
+SECRET='whsec_...'
+ID=order_1; TIME=$(date +%s); BODY='{"order":42}'
+KEY=$(printf %s "${SECRET#whsec_}" | base64 -d | od -An -v -tx1 | tr -d ' \n')
+SIGNATURE=$(printf %s "$ID.$TIME.$BODY" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$KEY" -binary | base64)
+
+curl -H 'content-type: application/json' -H "webhook-id: $ID" -H "webhook-timestamp: $TIME" \
+  -H "webhook-signature: v1,$SIGNATURE" -d "$BODY" "http://localhost:8080/ingest/$SOURCE_ID"
+```
+
+The relay signs what it sends in the same way, with the same secret and a new timestamp.
+
+## How it works
+
+1. **Receive.** The signature and a timestamp no more than 5 minutes off are checked. The event and one delivery per
+   destination are saved in one transaction, and only then is 202 returned. A unique constraint on source and event ID
+   makes duplicates harmless.
+2. **Claim.** A worker takes a due delivery with `FOR UPDATE SKIP LOCKED`, so workers never wait for each other or take
+   the same row. It marks the row with a 60-second lease and a random token, then commits.
+3. **Send.** The request is sent with no database lock held, and has 15 seconds in total. Redirects are not followed.
+4. **Finish.** The result is saved only if the token still matches. Any 2xx is a success; everything else is retried.
+5. **Recover.** If a worker disappears, its lease runs out and the delivery goes back in the queue.
+
+| After failed attempt | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| Longest wait | 30 s | 2 min | 8 min | 32 min | 2 h 8 min | 6 h | 6 h | dead letter |
+
+Each wait is randomly shortened by up to half, so retries do not all arrive together. A replay starts a new run of eight
+attempts and keeps the old ones.
+
+**Private addresses.** Destinations that resolve to private, local or other special addresses are rejected when they are
+added, and checked again on every connection, because DNS can change in between.
+
+**Secrets.** Signing secrets are encrypted with AES-256-GCM. They cannot be hashed, because signing needs the original.
+
+## What has been tested
+
+```bash
+./mvnw verify
+```
+
+The tests need Docker, because they run against real PostgreSQL. Among other things they check that:
+
+- the same event sent 50 times at once is stored once;
+- eight workers claim 400 deliveries without any overlap;
+- a destination that fails twice and then recovers receives the event;
+- a bad signature, an old timestamp and a private address are rejected.
+
+We also killed the running container in the middle of a request. The delivery was recovered 64 seconds after it started
+and succeeded on the second attempt; the destination received it twice, as described above. Speed has not been measured.
+
+## Known limits
+
+- **Frozen workers.** The database allows one valid lease holder. A process that freezes for longer than its lease could
+  still have an old request in flight, which is one more reason for receivers to check `webhook-id`.
+- **Shared slots.** Each instance sends 10 requests at a time, so several very slow destinations can delay the others.
+- **Storage grows.** Events are never deleted automatically.
+- **Destinations cannot be edited or removed through the API**, and new ones receive only later events.
+- **One admin account**, and no limit on how often someone can call the API or try a password.
+- **Signature format.** Services with their own format, such as GitHub and Stripe, cannot send to the relay directly.
+- **Shared secret.** All destinations of a source see signatures made with the same secret, so whoever runs one could
+  send events to that source. Use separate sources for receivers that should not trust each other.
