@@ -46,6 +46,8 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, "/ingest/*") // protected by the event signature instead
 				.permitAll()
+				.requestMatchers(HttpMethod.GET, "/", "/index.html", "/dashboard.js", "/dashboard.css")
+				.permitAll()
 				.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
 				.permitAll()
 				.requestMatchers("/api/**")

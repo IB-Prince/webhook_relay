@@ -2,6 +2,7 @@ package com.webhookrelay.delivery;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -85,6 +86,14 @@ class DeliveryQueue {
 			.param("httpStatus", httpStatus, java.sql.Types.INTEGER)
 			.param("error", error, java.sql.Types.VARCHAR)
 			.update() == 1;
+	}
+
+	/** Starts a new run of a finished delivery. @return false if it does not exist or is not finished */
+	boolean replay(UUID deliveryId) {
+		return jdbc.sql("""
+				UPDATE delivery SET status = 'PENDING', run = run + 1, attempt_count = 0, next_attempt_at = now()
+				WHERE id = ? AND status IN ('SUCCEEDED', 'DEAD')
+				""").param(deliveryId).update() == 1;
 	}
 
 	/**

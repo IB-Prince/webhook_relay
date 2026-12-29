@@ -41,6 +41,9 @@ class DeliveryTest {
 
 	private static final HttpClient http = HttpClient.newHttpClient();
 
+	private static final String ADMIN = "Basic "
+			+ Base64.getEncoder().encodeToString("admin:test-only-password".getBytes(UTF_8));
+
 	@LocalServerPort
 	int port;
 
@@ -72,6 +75,21 @@ class DeliveryTest {
 		awaitStatus("DEAD");
 		assertThat(received).hasSize(8);
 		assertThat(attempts()).hasSize(8).allMatch((attempt) -> attempt.endsWith(":FAILED:503"));
+	}
+
+	@Test
+	void aDeadDeliveryCanBeReplayedOnceTheDestinationIsFixed() throws Exception {
+		sendEventTo((request) -> (request <= 8) ? 503 : 200);
+		awaitStatus("DEAD");
+		String id = jdbc.sql("SELECT id FROM delivery WHERE event_id = ?::uuid").param(eventId).query(String.class).single();
+		var replay = http.send(HttpRequest.newBuilder(uri("/api/deliveries/" + id + "/replay"))
+			.header("authorization", ADMIN)
+			.POST(HttpRequest.BodyPublishers.noBody())
+			.build(), BodyHandlers.ofString());
+		assertThat(replay.statusCode()).isEqualTo(202);
+		awaitStatus("SUCCEEDED");
+		assertThat(received).hasSize(9);
+		assertThat(attempts()).hasSize(9).contains("1:SUCCEEDED:200");
 	}
 
 	private void sendEventTo(IntUnaryOperator statusForRequest) throws Exception {
@@ -118,9 +136,8 @@ class DeliveryTest {
 	}
 
 	private String api(String path, String json) throws Exception {
-		String credentials = Base64.getEncoder().encodeToString("admin:test-only-password".getBytes(UTF_8));
 		var response = http.send(HttpRequest.newBuilder(uri(path))
-			.header("authorization", "Basic " + credentials)
+			.header("authorization", ADMIN)
 			.header("content-type", "application/json")
 			.POST(HttpRequest.BodyPublishers.ofString(json))
 			.build(), BodyHandlers.ofString());
