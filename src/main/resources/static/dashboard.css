@@ -1,0 +1,81 @@
+:root {
+  --paper: #e6ebe9; --sheet: #f7f9f8; --ink: #12292d; --soft: #52686b; --rule: #c3cfcc;
+  --ok: #1d7a4f; --fail: #b3341f; --wait: #8a6100; --live: #1c62a8; --empty: #d3dcda;
+  --head: "Bahnschrift", "DIN Alternate", "Franklin Gothic Medium", "Nimbus Sans Narrow", "Liberation Sans Narrow", sans-serif;
+  --text: "Seravek", "Gill Sans Nova", "Ubuntu", "Calibri", "DejaVu Sans", sans-serif;
+  --code: ui-monospace, "Cascadia Code", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0d1b1e; --sheet: #14272b; --ink: #e3ecea; --soft: #9bb0b0; --rule: #2b4347;
+    --ok: #5cc795; --fail: #f08a73; --wait: #e0b04a; --live: #7db8f0; --empty: #274046;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--text); }
+h1, h2, h3 { font-family: var(--head); font-weight: 700; line-height: 1.2; margin: 0; }
+code { font-family: var(--code); font-size: .92em; overflow-wrap: anywhere; }
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--rule); border-radius: 3px;
+  padding: .35rem .8rem; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 3px solid var(--live); outline-offset: 2px; }
+.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 2rem; padding: 1rem 1.5rem;
+  border-bottom: 3px solid var(--ink); }
+.bar h1 { font-size: 1.5rem; }
+.bar nav { display: flex; gap: .5rem; }
+.bar [aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+#logout { margin-left: auto; }
+#message { margin: 0; padding: .6rem 1.5rem; background: var(--ink); color: var(--paper); }
+
+#login { display: grid; place-items: center; padding: 12vh 1rem; }
+#login form { width: min(22rem, 100%); display: grid; gap: .5rem; }
+#login h2 { font-size: 1.75rem; margin-bottom: .5rem; }
+input { font: inherit; padding: .55rem .7rem; border: 1px solid var(--soft); border-radius: 3px;
+  background: var(--sheet); color: var(--ink); margin-bottom: .5rem; }
+.hint, .soft { color: var(--soft); font-size: .9rem; }
+
+#board { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); min-height: calc(100vh - 4.5rem); }
+.list { border-right: 1px solid var(--rule); padding: 1rem 0; }
+.detail { background: var(--sheet); padding: 1.5rem; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem 1rem; width: 100%; text-align: left;
+  border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding: .7rem 1.5rem; }
+.row:hover { background: var(--sheet); }
+.row[aria-current="true"] { background: var(--sheet); box-shadow: inset 5px 0 0 var(--ink); }
+.row code { font-weight: 700; }
+.row .soft { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.pager { display: flex; gap: .5rem; padding: 1rem 1.5rem; }
+.empty { padding: 1.5rem; color: var(--soft); max-width: 34rem; }
+
+.state { font-weight: 700; white-space: nowrap; }
+.SUCCEEDED { color: var(--ok); } .DEAD, .FAILED, .ABANDONED { color: var(--fail); }
+.PENDING { color: var(--wait); } .IN_PROGRESS { color: var(--live); }
+
+.detail h2 { font-size: 1.4rem; overflow-wrap: anywhere; }
+.delivery { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
+.delivery header { display: flex; gap: 1rem; align-items: start; justify-content: space-between; }
+/* Eight slots, because a delivery gets eight attempts. */
+.slots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: .8rem 0; padding: 0; list-style: none; }
+.slots li { height: 1.9rem; display: grid; place-items: center; font: 700 .85rem var(--code); border-radius: 2px;
+  background: var(--empty); color: var(--soft); }
+.slots li:not(.none) { color: var(--sheet); }
+.slots .SUCCEEDED { background: var(--ok); }
+.slots .FAILED, .slots .ABANDONED { background: var(--fail); }
+.slots .IN_PROGRESS { background: var(--live); }
+.slots .IN_PROGRESS { animation: sending 1.2s ease-in-out infinite alternate; }
+@keyframes sending { to { opacity: .45; } }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+th { text-align: left; font-weight: 700; color: var(--soft); }
+th, td { padding: .35rem .6rem .35rem 0; border-bottom: 1px solid var(--rule); vertical-align: top;
+  font-variant-numeric: tabular-nums; }
+td:last-child { overflow-wrap: anywhere; }
+
+@media (max-width: 800px) {
+  #board { grid-template-columns: minmax(0, 1fr); }
+  .list { border-right: 0; }
+  .detail { border-top: 3px solid var(--ink); }
+}
+@media (prefers-reduced-motion: reduce) { .slots .IN_PROGRESS { animation: none; } }

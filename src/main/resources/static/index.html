@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Webhook Relay</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Webhook Relay</h1>
+  <nav id="tabs" aria-label="Lists" hidden>
+    <button type="button" data-tab="events" aria-pressed="true">Events</button>
+    <button type="button" data-tab="dead" aria-pressed="false">Dead letters</button>
+  </nav>
+  <button type="button" id="logout" hidden>Log out</button>
+</header>
+
+<p id="message" role="status" aria-live="polite" hidden></p>
+
+<main id="login">
+  <form id="login-form">
+    <h2>Log in</h2>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" value="admin" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit" class="primary">Log in</button>
+    <p class="hint">Use the admin password from your .env file. It is kept only until you close or reload this page.</p>
+  </form>
+</main>
+
+<main id="board" hidden>
+  <section class="list" aria-label="List">
+    <div id="list"></div>
+    <div class="pager">
+      <button type="button" id="newer">Newer</button>
+      <button type="button" id="older">Older</button>
+    </div>
+  </section>
+  <section class="detail" id="detail" aria-label="Selected event"></section>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>
