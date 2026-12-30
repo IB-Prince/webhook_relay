@@ -34,6 +34,8 @@ class WebhookSender {
 
 	static final int MAX_CONCURRENT = 10;
 
+	static final Duration TIME_LIMIT = Duration.ofSeconds(15);
+
 	/** @param error null only for a 2xx response */
 	record Result(Integer httpStatus, String error) {
 	}
@@ -46,7 +48,7 @@ class WebhookSender {
 
 	@Autowired
 	WebhookSender(InetAddressFilter allowed) {
-		this(allowed, Duration.ofSeconds(15));
+		this(allowed, TIME_LIMIT);
 	}
 
 	WebhookSender(InetAddressFilter allowed, Duration timeLimit) {

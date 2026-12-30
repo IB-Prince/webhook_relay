@@ -108,6 +108,20 @@ class IngestTest {
 	}
 
 	@Test
+	void anEventIsNotStoredWithoutItsDeliveries() throws Exception {
+		addDestination("https://93.184.215.14/a");
+		jdbc.sql("ALTER TABLE delivery ADD CONSTRAINT test_reject_all CHECK (false) NOT VALID").update();
+		try {
+			assertRejected(send("evt_1", BODY), 500);
+		}
+		finally {
+			jdbc.sql("ALTER TABLE delivery DROP CONSTRAINT test_reject_all").update();
+		}
+		assertThat(send("evt_1", BODY).statusCode()).isEqualTo(202); // so the sender's retry still works
+		assertThat(deliveries()).isEqualTo(1);
+	}
+
+	@Test
 	void badSignatureIsRejected() throws Exception {
 		key = new byte[32];
 		assertRejected(send("evt_1", BODY), 401);

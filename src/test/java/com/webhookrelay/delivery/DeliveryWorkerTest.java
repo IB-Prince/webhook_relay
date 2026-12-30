@@ -1,0 +1,117 @@
+package com.webhookrelay.delivery;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.http.client.InetAddressFilter;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import com.webhookrelay.TestcontainersConfiguration;
+import com.webhookrelay.source.SourceSecrets;
+
+/** Drives a worker by hand, on real PostgreSQL. The scheduled one is turned off. */
+@SpringBootTest
+@Import(TestcontainersConfiguration.class)
+class DeliveryWorkerTest {
+
+	@Autowired
+	DeliveryQueue queue;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	private final CountDownLatch requestArrived = new CountDownLatch(1);
+
+	private HttpServer destination;
+
+	private DeliveryWorker worker;
+
+	@BeforeEach
+	void start() throws Exception {
+		emptyTheQueue();
+		destination = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+		destination.createContext("/", (exchange) -> {
+			requestArrived.countDown();
+			sleep(500);
+			exchange.sendResponseHeaders(200, -1);
+			exchange.close();
+		});
+		destination.start();
+		SourceSecrets secrets = mock();
+		when(secrets.find(any())).thenReturn(Optional.of(new byte[32]));
+		var sender = new WebhookSender(InetAddressFilter.externalAddresses().or("127.0.0.0/8"), Duration.ofSeconds(5));
+		worker = new DeliveryWorker(queue, sender, secrets, Duration.ofSeconds(30));
+	}
+
+	@AfterEach
+	void stop() {
+		destination.stop(0);
+		emptyTheQueue();
+	}
+
+	@Test
+	void stoppingFinishesTheRunningDeliveryAndClaimsNoMore() throws Exception {
+		insertDeliveries(2);
+		jdbc.sql("""
+				UPDATE delivery SET next_attempt_at = now() + interval '1 hour'
+				WHERE id = (SELECT id FROM delivery LIMIT 1)
+				""").update();
+		worker.deliverDue();
+		assertThat(requestArrived.await(5, TimeUnit.SECONDS)).isTrue();
+
+		var started = Instant.now();
+		worker.stop();
+		assertThat(statuses()).containsExactly("PENDING", "SUCCEEDED");
+		assertThat(Duration.between(started, Instant.now())).isLessThan(Duration.ofSeconds(5));
+
+		jdbc.sql("UPDATE delivery SET next_attempt_at = now()").update();
+		worker.deliverDue();
+		assertThat(statuses()).containsExactly("PENDING", "SUCCEEDED");
+	}
+
+	private void insertDeliveries(int count) {
+		jdbc.sql("""
+				WITH s AS (INSERT INTO source (name, signing_secret) VALUES ('shop', '\\x01') RETURNING id),
+				d AS (INSERT INTO destination (source_id, url) SELECT id, ? FROM s RETURNING id),
+				e AS (INSERT INTO event (source_id, external_id, body)
+				      SELECT s.id, 'evt_' || n, '{}' FROM s, generate_series(1, ?) n RETURNING id)
+				INSERT INTO delivery (event_id, destination_id) SELECT e.id, d.id FROM e, d
+				""").params("http://127.0.0.1:" + destination.getAddress().getPort() + "/hook", count).update();
+	}
+
+	private List<String> statuses() {
+		return jdbc.sql("SELECT status FROM delivery ORDER BY status").query(String.class).list();
+	}
+
+	private void emptyTheQueue() {
+		jdbc.sql("TRUNCATE source CASCADE").update();
+	}
+
+	private static void sleep(long millis) {
+		try {
+			Thread.sleep(millis);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+}

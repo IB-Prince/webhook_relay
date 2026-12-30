@@ -127,6 +127,12 @@ class DeliveryQueueTest {
 		assertThat(attempts()).hasSize(8);
 	}
 
+	/** Otherwise a slow delivery would be taken for a crashed one. Saving can wait 30 s for a database connection. */
+	@Test
+	void leaseOutlastsSendingAndSaving() {
+		assertThat(DeliveryQueue.LEASE).isGreaterThan(WebhookSender.TIME_LIMIT.plusSeconds(30));
+	}
+
 	@Test
 	void aRunningDeliveryIsNotRecovered() {
 		insertDeliveries(1);

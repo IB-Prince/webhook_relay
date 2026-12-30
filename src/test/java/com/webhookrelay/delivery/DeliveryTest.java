@@ -52,7 +52,11 @@ class DeliveryTest {
 
 	private final List<String> received = new CopyOnWriteArrayList<>();
 
+	private final List<Boolean> validSignatures = new CopyOnWriteArrayList<>();
+
 	private HttpServer destination;
+
+	private volatile byte[] key;
 
 	private String eventId;
 
@@ -66,6 +70,7 @@ class DeliveryTest {
 		sendEventTo((request) -> (request <= 2) ? 500 : 200);
 		awaitStatus("SUCCEEDED");
 		assertThat(received).containsExactly("evt_1:hello", "evt_1:hello", "evt_1:hello");
+		assertThat(validSignatures).containsExactly(true, true, true);
 		assertThat(attempts()).containsExactly("1:FAILED:500", "2:FAILED:500", "3:SUCCEEDED:200");
 	}
 
@@ -92,11 +97,32 @@ class DeliveryTest {
 		assertThat(attempts()).hasSize(9).contains("1:SUCCEEDED:200");
 	}
 
+	@Test
+	void aDeliveryLeftBehindByACrashedWorkerIsSentAgain() throws Exception {
+		sendEventTo((request) -> 200);
+		awaitStatus("SUCCEEDED");
+		// Rewind to how a crash leaves it: sent, but the result never saved, and the lease has run out.
+		jdbc.sql("""
+				WITH a AS (UPDATE delivery_attempt SET outcome = 'IN_PROGRESS', http_status = NULL, finished_at = NULL
+				           WHERE delivery_id = (SELECT id FROM delivery WHERE event_id = :event::uuid))
+				UPDATE delivery SET status = 'IN_PROGRESS', lease_token = gen_random_uuid(),
+				                    lease_until = now() - interval '1 second'
+				WHERE event_id = :event::uuid
+				""").param("event", eventId).update();
+		awaitStatus("SUCCEEDED");
+		assertThat(received).hasSize(2);
+	}
+
 	private void sendEventTo(IntUnaryOperator statusForRequest) throws Exception {
 		destination = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
 		destination.createContext("/", (exchange) -> {
-			received.add(exchange.getRequestHeaders().getFirst("webhook-id") + ":"
-					+ new String(exchange.getRequestBody().readAllBytes(), UTF_8));
+			var headers = exchange.getRequestHeaders();
+			String webhookId = headers.getFirst("webhook-id");
+			byte[] body = exchange.getRequestBody().readAllBytes();
+			validSignatures.add(WebhookSignature
+				.sign(key, webhookId, Long.parseLong(headers.getFirst("webhook-timestamp")), body)
+				.equals(headers.getFirst("webhook-signature")));
+			received.add(webhookId + ":" + new String(body, UTF_8));
 			exchange.sendResponseHeaders(statusForRequest.applyAsInt(received.size()), -1);
 			exchange.close();
 		});
@@ -104,7 +130,7 @@ class DeliveryTest {
 
 		String source = api("/api/sources", "{\"name\": \"" + UUID.randomUUID() + "\"}");
 		String id = JsonPath.read(source, "$.id");
-		byte[] key = Base64.getDecoder()
+		key = Base64.getDecoder()
 			.decode(JsonPath.<String>read(source, "$.signingSecret").substring("whsec_".length()));
 		api("/api/sources/" + id + "/destinations",
 				"{\"url\": \"http://127.0.0.1:" + destination.getAddress().getPort() + "/hook\"}");
