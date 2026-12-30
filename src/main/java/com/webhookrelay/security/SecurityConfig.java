@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -29,11 +30,24 @@ import tools.jackson.databind.json.JsonMapper;
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
 
+	/** Events are protected by their signature. Without a login here, a sender's own Authorization header is ignored. */
+	@Bean
+	@Order(1)
+	SecurityFilterChain ingestFilterChain(HttpSecurity http, JsonMapper json) {
+		return http.securityMatcher("/ingest/**")
+			.csrf(AbstractHttpConfigurer::disable)
+			.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+			.exceptionHandling((errors) -> errors.authenticationEntryPoint(unauthorized(json)))
+			.authorizeHttpRequests((requests) -> requests.requestMatchers(HttpMethod.POST, "/ingest/*")
+				.permitAll()
+				.anyRequest()
+				.denyAll())
+			.build();
+	}
+
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper json) {
-		// No WWW-Authenticate header, so browsers never store the credentials. That is why CSRF protection can be off.
-		AuthenticationEntryPoint unauthorized = (request, response, ex) -> writeProblem(response, json,
-				HttpStatus.UNAUTHORIZED, "Valid admin credentials are required");
+		AuthenticationEntryPoint unauthorized = unauthorized(json);
 		return http.csrf(AbstractHttpConfigurer::disable)
 			.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			.httpBasic((basic) -> basic.authenticationEntryPoint(unauthorized))
@@ -43,8 +57,6 @@ public class SecurityConfig {
 			.authorizeHttpRequests((requests) -> requests.dispatcherTypeMatchers(DispatcherType.ERROR)
 				.permitAll()
 				.requestMatchers("/actuator/health/**")
-				.permitAll()
-				.requestMatchers(HttpMethod.POST, "/ingest/*") // protected by the event signature instead
 				.permitAll()
 				.requestMatchers(HttpMethod.GET, "/", "/index.html", "/dashboard.js", "/dashboard.css")
 				.permitAll()
@@ -67,6 +79,12 @@ public class SecurityConfig {
 		var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
 		return new InMemoryUserDetailsManager(
 				User.withUsername(username).password(encoder.encode(password)).roles("ADMIN").build());
+	}
+
+	/** No WWW-Authenticate header, so browsers never store the credentials. That is why CSRF protection can be off. */
+	private static AuthenticationEntryPoint unauthorized(JsonMapper json) {
+		return (request, response, ex) -> writeProblem(response, json, HttpStatus.UNAUTHORIZED,
+				"Valid admin credentials are required");
 	}
 
 	private static void writeProblem(HttpServletResponse response, JsonMapper json, HttpStatus status, String detail)

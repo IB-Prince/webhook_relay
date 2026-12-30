@@ -21,6 +21,7 @@ import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -146,6 +147,32 @@ class IngestTest {
 		assertThat(send("evt_max", new byte[1024 * 1024]).statusCode()).isEqualTo(202);
 		assertThat(send("evt_big", new byte[1024 * 1024 + 1]).statusCode()).isEqualTo(413);
 		assertThat(events()).isEqualTo(1);
+	}
+
+	@Test
+	void multipartBodyIsStoredExactly() throws Exception {
+		byte[] body = "--X\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--X--\r\n".getBytes(UTF_8);
+		var response = sendWithHeader("content-type", "multipart/form-data; boundary=X", body);
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+		assertThat(jdbc.sql("SELECT body FROM event WHERE source_id = ?::uuid").param(source).query(byte[].class).single())
+			.isEqualTo(body);
+	}
+
+	/** Senders choose these headers for their own reasons. Only the signature decides whether an event is accepted. */
+	@ParameterizedTest
+	@CsvSource({ "accept,text/plain", "authorization,Basic eDp5", "authorization,Basic broken" })
+	void unrelatedSenderHeadersAreIgnored(String name, String value) throws Exception {
+		var response = sendWithHeader(name, value, BODY);
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(202);
+		assertThat((Boolean) JsonPath.read(response.body(), "$.duplicate")).isFalse();
+		assertThat(events()).isEqualTo(1);
+	}
+
+	private HttpResponse<String> sendWithHeader(String name, String value, byte[] body) throws Exception {
+		var request = HttpRequest.newBuilder(request("evt_1", Instant.now().getEpochSecond(), body), (n, v) -> true)
+			.setHeader(name, value)
+			.build();
+		return http.send(request, BodyHandlers.ofString());
 	}
 
 	private void assertRejected(HttpResponse<String> response, int status) {

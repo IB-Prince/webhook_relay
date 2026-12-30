@@ -14,10 +14,11 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -41,7 +42,6 @@ class IngestController {
 	}
 
 	@PostMapping("/ingest/{sourceId}")
-	@ResponseStatus(HttpStatus.ACCEPTED)
 	@Operation(summary = "Receive a signed event",
 			description = "The body can have any content type, up to 1 MiB. Repeating an event ID is safe: it returns 202 "
 					+ "with duplicate = true and nothing new is stored.")
@@ -51,7 +51,7 @@ class IngestController {
 	@ApiResponse(responseCode = "401", content = @Content,
 			description = "Unknown source, invalid signature, or timestamp more than 5 minutes from now")
 	@ApiResponse(responseCode = "413", description = "Body larger than 1 MiB", content = @Content)
-	Accepted receive(@PathVariable UUID sourceId,
+	ResponseEntity<Accepted> receive(@PathVariable UUID sourceId,
 			@Parameter(required = true, description = "Unique per event: letters, digits, hyphens and underscores") //
 			@RequestHeader(name = "webhook-id", defaultValue = "") String id,
 			@Parameter(required = true, description = "Unix time in seconds") //
@@ -79,7 +79,10 @@ class IngestController {
 			throw unauthorized();
 		}
 		var stored = events.save(sourceId, id, contentType, body);
-		return new Accepted(stored.eventId(), stored.duplicate());
+		// A fixed type, because an Accept header we cannot satisfy would turn a stored event into a 406.
+		return ResponseEntity.accepted()
+			.contentType(MediaType.APPLICATION_JSON)
+			.body(new Accepted(stored.eventId(), stored.duplicate()));
 	}
 
 	/** One message for every cause, so a caller cannot find out which sources exist. */
