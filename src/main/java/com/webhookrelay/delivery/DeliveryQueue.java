@@ -43,6 +43,8 @@ class DeliveryQueue {
 				), attempt AS (
 				    INSERT INTO delivery_attempt (delivery_id, run, attempt_no)
 				    SELECT id, run, attempt_count FROM claimed
+				    ON CONFLICT (delivery_id, run, attempt_no) DO UPDATE -- only after release()
+				    SET outcome = 'IN_PROGRESS', error = NULL, started_at = now(), finished_at = NULL
 				)
 				SELECT c.id, c.lease_token, c.run, c.attempt_count, e.source_id, dest.url, e.external_id, e.content_type,
 				       e.body
@@ -54,31 +56,42 @@ class DeliveryQueue {
 
 	/** @return false if the lease was lost, in which case nothing is changed */
 	boolean succeed(ClaimedDelivery delivery, int httpStatus) {
-		return finish(delivery, "SUCCEEDED", Duration.ZERO, "SUCCEEDED", httpStatus, null);
+		return finish(delivery, "SUCCEEDED", delivery.attemptCount(), Duration.ZERO, "SUCCEEDED", httpStatus, null);
 	}
 
 	/** @return false if the lease was lost, in which case nothing is changed */
 	boolean fail(ClaimedDelivery delivery, Integer httpStatus, String error, Duration retryIn) {
 		String status = (delivery.attemptCount() >= MAX_ATTEMPTS) ? "DEAD" : "PENDING";
-		return finish(delivery, status, retryIn, "FAILED", httpStatus, error);
+		return finish(delivery, status, delivery.attemptCount(), retryIn, "FAILED", httpStatus, error);
 	}
 
-	private boolean finish(ClaimedDelivery delivery, String status, Duration retryIn, String outcome,
+	/**
+	 * Puts back a delivery that we could not send because of a fault on our side. The attempt does not count, so the
+	 * next claim uses the same attempt number again.
+	 * @return false if the lease was lost, in which case nothing is changed
+	 */
+	boolean release(ClaimedDelivery delivery, String error, Duration retryIn) {
+		return finish(delivery, "PENDING", delivery.attemptCount() - 1, retryIn, "ABANDONED", null, error);
+	}
+
+	private boolean finish(ClaimedDelivery delivery, String status, int attemptCount, Duration retryIn, String outcome,
 			Integer httpStatus, String error) {
 		return jdbc.sql("""
 				WITH finished AS (
 				    UPDATE delivery
-				    SET status = :status, lease_token = NULL, lease_until = NULL,
+				    SET status = :status, attempt_count = :attemptCount, lease_token = NULL, lease_until = NULL,
 				        next_attempt_at = now() + :retryMillis * interval '1 millisecond'
 				    WHERE id = :id AND lease_token = :leaseToken
-				    RETURNING id, run, attempt_count
+				    RETURNING id, run
 				)
 				UPDATE delivery_attempt a
 				SET outcome = :outcome, http_status = :httpStatus, error = :error, finished_at = now()
 				FROM finished f
-				WHERE a.delivery_id = f.id AND a.run = f.run AND a.attempt_no = f.attempt_count
+				WHERE a.delivery_id = f.id AND a.run = f.run AND a.attempt_no = :attemptNo
 				""")
 			.param("status", status)
+			.param("attemptCount", attemptCount)
+			.param("attemptNo", delivery.attemptCount())
 			.param("retryMillis", retryIn.toMillis())
 			.param("id", delivery.id())
 			.param("leaseToken", delivery.leaseToken())

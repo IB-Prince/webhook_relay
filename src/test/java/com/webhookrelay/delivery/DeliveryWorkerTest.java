@@ -1,6 +1,8 @@
 package com.webhookrelay.delivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -40,6 +42,8 @@ class DeliveryWorkerTest {
 
 	private final CountDownLatch requestArrived = new CountDownLatch(1);
 
+	private final SourceSecrets secrets = mock();
+
 	private HttpServer destination;
 
 	private DeliveryWorker worker;
@@ -55,7 +59,6 @@ class DeliveryWorkerTest {
 			exchange.close();
 		});
 		destination.start();
-		SourceSecrets secrets = mock();
 		when(secrets.find(any())).thenReturn(Optional.of(new byte[32]));
 		var sender = new WebhookSender(InetAddressFilter.externalAddresses().or("127.0.0.0/8"), Duration.ofSeconds(5));
 		worker = new DeliveryWorker(queue, sender, secrets, Duration.ofSeconds(30));
@@ -85,6 +88,35 @@ class DeliveryWorkerTest {
 		jdbc.sql("UPDATE delivery SET next_attempt_at = now()").update();
 		worker.deliverDue();
 		assertThat(statuses()).containsExactly("PENDING", "SUCCEEDED");
+	}
+
+	@Test
+	void anInternalErrorDoesNotUseUpAnAttempt() {
+		insertDeliveries(1);
+		jdbc.sql("UPDATE delivery SET attempt_count = 7").update(); // only the last attempt is left
+		when(secrets.find(any())).thenThrow(new IllegalStateException("wrong encryption key"))
+			.thenReturn(Optional.of(new byte[32]));
+
+		deliverDueAndWaitFor("ABANDONED");
+		assertThat(statuses()).containsExactly("PENDING");
+		assertThat(requestArrived.getCount()).isEqualTo(1); // nothing was sent
+		assertThat(jdbc.sql("""
+				SELECT attempt_count = 7 AND next_attempt_at BETWEEN now() + interval '10 seconds'
+				                                             AND now() + interval '30 seconds' FROM delivery
+				""").query(Boolean.class).single()).isTrue();
+
+		jdbc.sql("UPDATE delivery SET next_attempt_at = now()").update();
+		deliverDueAndWaitFor("SUCCEEDED"); // the same attempt, now with the right key
+		assertThat(statuses()).containsExactly("SUCCEEDED");
+	}
+
+	/** Expects the delivery to have only attempt 8. */
+	private void deliverDueAndWaitFor(String outcome) {
+		assertThatCode(worker::deliverDue).doesNotThrowAnyException();
+		await().atMost(Duration.ofSeconds(5))
+			.untilAsserted(
+					() -> assertThat(jdbc.sql("SELECT attempt_no || ':' || outcome FROM delivery_attempt").query(String.class).list())
+						.containsExactly("8:" + outcome));
 	}
 
 	private void insertDeliveries(int count) {

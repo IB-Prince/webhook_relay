@@ -152,6 +152,7 @@ class DeliveryQueueTest {
 
 		assertThat(queue.succeed(crashed, 200)).isFalse();
 		assertThat(queue.fail(crashed, 500, "late", Duration.ZERO)).isFalse();
+		assertThat(queue.release(crashed, "late", Duration.ZERO)).isFalse();
 		assertThat(status()).isEqualTo("IN_PROGRESS");
 		assertThat(attempts()).containsExactly("1:ABANDONED", "2:IN_PROGRESS");
 		assertThat(queue.succeed(recovered, 200)).isTrue();

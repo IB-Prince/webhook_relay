@@ -99,6 +99,9 @@ The relay signs what it sends in the same way, with the same secret and a new ti
 4. **Finish.** The result is saved only if the token still matches. Any 2xx is a success; everything else is retried.
 5. **Recover.** If a worker disappears, its lease runs out and the delivery goes back in the queue.
 
+If the relay itself cannot prepare a request, for example because the encryption key is wrong, the attempt is not counted.
+The delivery waits and is tried again until the fault is fixed, with an error in the log each time.
+
 | After failed attempt | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
 | Longest wait | 30 s | 2 min | 8 min | 32 min | 2 h 8 min | 6 h | 6 h | dead letter |

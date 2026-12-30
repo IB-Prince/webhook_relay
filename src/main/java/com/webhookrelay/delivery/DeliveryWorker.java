@@ -96,8 +96,10 @@ class DeliveryWorker {
 			result = sender.send(delivery.url(), delivery.externalId(), delivery.contentType(), delivery.body(), key);
 		}
 		catch (RuntimeException ex) {
-			log.error("Could not prepare delivery {}", delivery.id(), ex);
-			result = new WebhookSender.Result(null, "Internal error: see the server log");
+			// Our fault, for example a wrong encryption key, so it must not push a good event towards the dead letters.
+			log.error("Could not prepare delivery {}; it will be tried again", delivery.id(), ex);
+			queue.release(delivery, "Internal error: see the server log", RetryPolicy.delayAfter(1, retryBaseDelay));
+			return;
 		}
 		boolean saved = (result.error() == null) ? queue.succeed(delivery, result.httpStatus())
 				: queue.fail(delivery, result.httpStatus(), result.error(),
