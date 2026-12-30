@@ -46,8 +46,8 @@ class EventStore {
 			return new Stored(existing.id(), true);
 		}
 		jdbc.sql("""
-				INSERT INTO delivery (event_id, destination_id)
-				SELECT ?, id FROM destination WHERE source_id = ? AND enabled
+				INSERT INTO delivery (event_id, destination_id, source_id)
+				SELECT ?, id, source_id FROM destination WHERE source_id = ? AND enabled
 				""").params(inserted.get(), sourceId).update();
 		return new Stored(inserted.get(), false);
 	}

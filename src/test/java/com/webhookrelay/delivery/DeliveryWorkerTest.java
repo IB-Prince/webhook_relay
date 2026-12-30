@@ -183,7 +183,7 @@ class DeliveryWorkerTest {
 				d AS (INSERT INTO destination (source_id, url) SELECT id, ? FROM s RETURNING id),
 				e AS (INSERT INTO event (source_id, external_id, body)
 				      SELECT s.id, 'evt_' || n, '{}' FROM s, generate_series(1, ?) n RETURNING id)
-				INSERT INTO delivery (event_id, destination_id) SELECT e.id, d.id FROM e, d
+				INSERT INTO delivery (source_id, event_id, destination_id) SELECT s.id, e.id, d.id FROM s, e, d
 				""").params(path, "http://127.0.0.1:" + destination.getAddress().getPort() + path, count).update();
 	}
 

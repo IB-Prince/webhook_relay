@@ -113,8 +113,8 @@ class DeliveryQueueTest {
 		jdbc.sql("""
 				WITH d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/older' FROM source
 				           RETURNING id)
-				INSERT INTO delivery (event_id, destination_id, next_attempt_at)
-				SELECT e.id, d.id, now() - interval '1 minute' FROM event e, d
+				INSERT INTO delivery (source_id, event_id, destination_id, next_attempt_at)
+				SELECT e.source_id, e.id, d.id, now() - interval '1 minute' FROM event e, d
 				""").update();
 		var older = jdbc.sql("SELECT id FROM destination WHERE url LIKE '%/older'").query(UUID.class).single();
 		var skipping = queue.claim(Set.of(older)).orElseThrow();
@@ -205,7 +205,7 @@ class DeliveryQueueTest {
 				d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/hook' FROM s RETURNING id),
 				e AS (INSERT INTO event (source_id, external_id, content_type, body)
 				      SELECT s.id, 'evt_' || n, 'application/json', '{}' FROM s, generate_series(1, ?) n RETURNING id)
-				INSERT INTO delivery (event_id, destination_id) SELECT e.id, d.id FROM e, d
+				INSERT INTO delivery (source_id, event_id, destination_id) SELECT s.id, e.id, d.id FROM s, e, d
 				""").param(count).update();
 	}
 

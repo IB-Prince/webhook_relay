@@ -38,7 +38,8 @@ class SchemaTest {
 		destination = insert("INSERT INTO destination (source_id, url) VALUES (?, 'https://example.com') RETURNING id",
 				source);
 		event = insertEvent("evt_1");
-		delivery = insert("INSERT INTO delivery (event_id, destination_id) VALUES (?, ?) RETURNING id", event,
+		delivery = insert("INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id",
+						source, event,
 				destination);
 	}
 
@@ -64,8 +65,27 @@ class SchemaTest {
 	@Test
 	void eventHasOneDeliveryPerDestination() {
 		assertRejected("delivery_event_id_destination_id_key",
-				() -> insert("INSERT INTO delivery (event_id, destination_id) VALUES (?, ?) RETURNING id", event,
+				() -> insert("INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id",
+						source, event,
 						destination));
+	}
+
+	@Test
+	void aDeliveryCannotLeadToAnotherSourcesDestination() {
+		UUID other = insert("INSERT INTO source (name, signing_secret) VALUES ('other', '\\x01') RETURNING id");
+		UUID foreign = insert("INSERT INTO destination (source_id, url) VALUES (?, 'https://example.com') RETURNING id",
+				other);
+		String sql = "INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id";
+		assertRejected("delivery_destination_fkey", () -> insert(sql, source, event, foreign));
+	}
+
+	@Test
+	void aDeliveryCannotClaimAnotherSourcesEvent() {
+		UUID other = insert("INSERT INTO source (name, signing_secret) VALUES ('other', '\\x01') RETURNING id");
+		UUID foreign = insert("INSERT INTO destination (source_id, url) VALUES (?, 'https://example.com') RETURNING id",
+				other);
+		String sql = "INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id";
+		assertRejected("delivery_event_fkey", () -> insert(sql, other, event, foreign));
 	}
 
 	@Test
