@@ -62,7 +62,8 @@ The port is open only to your own computer. Put a proxy with HTTPS in front befo
 
 ## Send an event
 
-Create a source and give it a destination. The signing secret is shown only in the first response.
+Create a source and give it a destination. Each has its own signing secret, shown only in that response: the source's is
+for whoever sends events to the relay, the destination's is for the receiver.
 
 ```bash
 curl -u admin -H 'content-type: application/json' -d '{"name":"shop"}' \
@@ -72,7 +73,7 @@ curl -u admin -H 'content-type: application/json' -d '{"url":"https://example.co
   http://localhost:8080/api/sources/SOURCE_ID/destinations
 ```
 
-Then sign and send. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com/): HMAC-SHA256 over
+Then sign with the source's secret and send. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com/): HMAC-SHA256 over
 `id.timestamp.body`, using the bytes after `whsec_` as the key.
 
 ```bash
@@ -86,7 +87,9 @@ curl -H 'content-type: application/json' -H "webhook-id: $ID" -H "webhook-timest
   -H "webhook-signature: v1,$SIGNATURE" -d "$BODY" "http://localhost:8080/ingest/$SOURCE_ID"
 ```
 
-The relay signs what it sends in the same way, with the same secret and a new timestamp.
+The relay signs what it sends in the same way, with the destination's secret and a new timestamp. A receiver therefore
+cannot send fake events to the relay.
+
 The body is passed on byte for byte, with its `Content-Type` and `Content-Encoding`. Other headers are not passed on.
 
 ## Stop a destination or replace a secret
@@ -96,13 +99,18 @@ curl -u admin -X PATCH -H 'content-type: application/json' -d '{"enabled":false}
   http://localhost:8080/api/sources/SOURCE_ID/destinations/DESTINATION_ID
 
 curl -u admin -X POST http://localhost:8080/api/sources/SOURCE_ID/secret
+
+curl -u admin -X POST http://localhost:8080/api/sources/SOURCE_ID/destinations/DESTINATION_ID/secret
 ```
 
 Disabling a destination pauses the deliveries already waiting for it, and `{"enabled":true}` resumes them. A request that
 is already being sent will finish. Events that arrive while it is disabled are not sent to it, even later.
 
-A new secret is shown once and the old one stops working immediately, so update the sender and every receiver of that
-source together. Deliveries already waiting are signed with the new secret.
+A new secret is shown once and replaces the old one immediately, so update the sender or the receiver at the same time.
+Deliveries already waiting are signed with the destination's new secret.
+
+Destinations added before they had their own secret still use a copy of their source's. Replace the source's secret once
+to separate them; the receivers do not have to change anything.
 
 ## How it works
 
@@ -156,5 +164,3 @@ and succeeded on the second attempt; the destination received it twice, as descr
 - **Destinations can be disabled but not edited or removed**, and new ones receive only later events.
 - **One admin account**, and no limit on how often someone can call the API or try a password.
 - **Signature format.** Services with their own format, such as GitHub and Stripe, cannot send to the relay directly.
-- **Shared secret.** All destinations of a source see signatures made with the same secret, so whoever runs one could
-  send events to that source. Use separate sources for receivers that should not trust each other.

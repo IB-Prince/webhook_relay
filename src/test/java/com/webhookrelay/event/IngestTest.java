@@ -155,6 +155,15 @@ class IngestTest {
 		assertThat(send("evt_1", BODY).statusCode()).isEqualTo(202);
 	}
 
+	/** Otherwise whoever runs one destination could send fake events to all the others. */
+	@Test
+	void aDestinationsSecretCannotSignEvents() throws Exception {
+		var destination = api("/api/sources/" + source + "/destinations", "{\"url\": \"https://93.184.215.14/a\"}");
+		String secret = JsonPath.read(destination.body(), "$.signingSecret");
+		key = Base64.getDecoder().decode(secret.substring("whsec_".length()));
+		assertRejected(send("evt_1", BODY), 401);
+	}
+
 	@Test
 	void oldTimestampIsRejected() throws Exception {
 		var old = request("evt_1", Instant.now().minusSeconds(360).getEpochSecond(), BODY);

@@ -153,7 +153,7 @@ class DeliveryApiTest {
 	private void insertEvents(int count) {
 		jdbc.sql("""
 				WITH s AS (INSERT INTO source (name, signing_secret) VALUES ('shop', '\\x01') RETURNING id),
-				d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/hook' FROM s RETURNING id),
+				d AS (INSERT INTO destination (source_id, signing_secret, url) SELECT id, '\\x01', 'https://example.com/hook' FROM s RETURNING id),
 				e AS (INSERT INTO event (source_id, external_id, body, received_at)
 				      SELECT s.id, 'evt_' || n, '{}', now() - (10 - n) * interval '1 minute'
 				      FROM s, generate_series(1, ?) n RETURNING id)

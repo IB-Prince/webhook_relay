@@ -18,6 +18,8 @@ class Destination {
 
 	private String url;
 
+	private byte[] signingSecret; // encrypted by SecretCipher
+
 	private boolean enabled = true;
 
 	private Instant createdAt = Instant.now();
@@ -25,9 +27,10 @@ class Destination {
 	protected Destination() {
 	}
 
-	Destination(UUID sourceId, String url) {
+	Destination(UUID sourceId, String url, byte[] encryptedSecret) {
 		this.sourceId = sourceId;
 		this.url = url;
+		this.signingSecret = encryptedSecret;
 	}
 
 	UUID getId() {
@@ -36,6 +39,14 @@ class Destination {
 
 	String getUrl() {
 		return url;
+	}
+
+	byte[] getSigningSecret() {
+		return signingSecret;
+	}
+
+	void setSigningSecret(byte[] encryptedSecret) {
+		this.signingSecret = encryptedSecret;
 	}
 
 	boolean isEnabled() {

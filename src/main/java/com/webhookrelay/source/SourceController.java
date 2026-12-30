@@ -39,7 +39,7 @@ class SourceController {
 
 		static CreatedSource of(Source source, byte[] secret) {
 			return new CreatedSource(source.getId(), source.getName(),
-					"whsec_" + Base64.getEncoder().encodeToString(secret), source.getCreatedAt());
+					show(secret), source.getCreatedAt());
 		}
 
 	}
@@ -51,6 +51,15 @@ class SourceController {
 	}
 
 	record UpdateDestination(@NotNull Boolean enabled) {
+	}
+
+	record CreatedDestination(UUID id, String url, boolean enabled, String signingSecret, Instant createdAt) {
+
+		static CreatedDestination of(Destination destination, byte[] secret) {
+			return new CreatedDestination(destination.getId(), destination.getUrl(), destination.isEnabled(),
+					show(secret), destination.getCreatedAt());
+		}
+
 	}
 
 	record DestinationView(UUID id, String url, boolean enabled, Instant createdAt) {
@@ -104,8 +113,8 @@ class SourceController {
 
 	@PostMapping("/{sourceId}/secret")
 	@Operation(summary = "Replace the signing secret",
-			description = "The new secret is shown only in this response. The old one stops working at once, for events "
-					+ "sent to the relay and for deliveries signed by it, including those already waiting.")
+			description = "The new secret is shown only in this response. Events signed with the old one are rejected at "
+					+ "once. Destinations are not affected.")
 	CreatedSource replaceSecret(@PathVariable UUID sourceId) {
 		Source source = sources.findById(sourceId).orElseThrow(SourceController::sourceNotFound);
 		byte[] secret = newSecret();
@@ -115,12 +124,15 @@ class SourceController {
 
 	@PostMapping("/{sourceId}/destinations")
 	@ResponseStatus(HttpStatus.CREATED)
-	@Operation(summary = "Add a destination URL", description = "Private and local network addresses are rejected.")
-	DestinationView addDestination(@PathVariable UUID sourceId, @Valid @RequestBody CreateDestination request) {
+	@Operation(summary = "Add a destination URL", description = "Private and local network addresses are rejected. "
+			+ "The secret that signs requests to this destination is shown only in this response.")
+	CreatedDestination addDestination(@PathVariable UUID sourceId, @Valid @RequestBody CreateDestination request) {
 		requireSource(sourceId);
 		urlPolicy.check(request.url());
+		byte[] secret = newSecret();
 		try {
-			return DestinationView.of(destinations.saveAndFlush(new Destination(sourceId, request.url())));
+			return CreatedDestination.of(
+					destinations.saveAndFlush(new Destination(sourceId, request.url(), cipher.encrypt(secret))), secret);
 		}
 		catch (DataIntegrityViolationException ex) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "This source already has this destination", ex);
@@ -133,10 +145,20 @@ class SourceController {
 					+ "while a destination is disabled are not sent to it, even later.")
 	DestinationView updateDestination(@PathVariable UUID sourceId, @PathVariable UUID destinationId,
 			@Valid @RequestBody UpdateDestination request) {
-		Destination destination = destinations.findByIdAndSourceId(destinationId, sourceId)
-			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Destination not found"));
+		Destination destination = findDestination(sourceId, destinationId);
 		destination.setEnabled(request.enabled());
 		return DestinationView.of(destinations.save(destination));
+	}
+
+	@PostMapping("/{sourceId}/destinations/{destinationId}/secret")
+	@Operation(summary = "Replace the signing secret of a destination",
+			description = "The new secret is shown only in this response. It signs every request from now on, including "
+					+ "deliveries already waiting.")
+	CreatedDestination replaceDestinationSecret(@PathVariable UUID sourceId, @PathVariable UUID destinationId) {
+		Destination destination = findDestination(sourceId, destinationId);
+		byte[] secret = newSecret();
+		destination.setSigningSecret(cipher.encrypt(secret));
+		return CreatedDestination.of(destinations.save(destination), secret);
 	}
 
 	@GetMapping("/{sourceId}/destinations")
@@ -144,6 +166,11 @@ class SourceController {
 	List<DestinationView> listDestinations(@PathVariable UUID sourceId) {
 		requireSource(sourceId);
 		return destinations.findBySourceIdOrderByCreatedAt(sourceId).stream().map(DestinationView::of).toList();
+	}
+
+	private Destination findDestination(UUID sourceId, UUID destinationId) {
+		return destinations.findByIdAndSourceId(destinationId, sourceId)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Destination not found"));
 	}
 
 	private void requireSource(UUID sourceId) {
@@ -154,6 +181,10 @@ class SourceController {
 
 	private static ResponseStatusException sourceNotFound() {
 		return new ResponseStatusException(HttpStatus.NOT_FOUND, "Source not found");
+	}
+
+	private static String show(byte[] secret) {
+		return "whsec_" + Base64.getEncoder().encodeToString(secret);
 	}
 
 	private byte[] newSecret() {

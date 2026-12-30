@@ -61,7 +61,7 @@ class DeliveryQueue {
 				    ON CONFLICT (delivery_id, run, attempt_no) DO UPDATE -- only after release()
 				    SET outcome = 'IN_PROGRESS', error = NULL, started_at = now(), finished_at = NULL
 				)
-				SELECT c.id, c.lease_token, c.run, c.attempt_count, c.destination_id, e.source_id, dest.url,
+				SELECT c.id, c.lease_token, c.run, c.attempt_count, c.destination_id, dest.url,
 				       e.external_id, e.content_type, e.content_encoding, e.body
 				FROM claimed c
 				JOIN event e ON e.id = c.event_id

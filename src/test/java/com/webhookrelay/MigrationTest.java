@@ -29,7 +29,7 @@ class MigrationTest {
 	}
 
 	@Test
-	void existingDeliveriesKeepTheirSource() {
+	void existingDeliveriesKeepTheirSourceAndDestinationsTheirSecret() {
 		migrateTo("3");
 		jdbc.sql("INSERT INTO upgrade.source (name, signing_secret) VALUES ('shop', '\\x01'), ('other', '\\x02')").update();
 		jdbc.sql("INSERT INTO upgrade.destination (source_id, url) SELECT id, 'https://example.com' FROM upgrade.source")
@@ -46,6 +46,11 @@ class MigrationTest {
 		assertThat(jdbc.sql("""
 				SELECT count(*) FROM upgrade.delivery d JOIN upgrade.event e ON e.id = d.event_id
 				WHERE d.source_id = e.source_id
+				""").query(Long.class).single()).isEqualTo(2);
+		// Receivers set up before destinations had their own secret must still accept our signatures.
+		assertThat(jdbc.sql("""
+				SELECT count(*) FROM upgrade.destination d JOIN upgrade.source s ON s.id = d.source_id
+				WHERE d.signing_secret = s.signing_secret
 				""").query(Long.class).single()).isEqualTo(2);
 	}
 

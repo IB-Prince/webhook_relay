@@ -35,7 +35,7 @@ class SchemaTest {
 	@BeforeEach
 	void insertOneDelivery() {
 		source = insert("INSERT INTO source (name, signing_secret) VALUES ('shop', '\\x01') RETURNING id");
-		destination = insert("INSERT INTO destination (source_id, url) VALUES (?, 'https://example.com') RETURNING id",
+		destination = insert("INSERT INTO destination (source_id, signing_secret, url) VALUES (?, '\\x01', 'https://example.com') RETURNING id",
 				source);
 		event = insertEvent("evt_1");
 		delivery = insert("INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id",
@@ -73,7 +73,7 @@ class SchemaTest {
 	@Test
 	void aDeliveryCannotLeadToAnotherSourcesDestination() {
 		UUID other = insert("INSERT INTO source (name, signing_secret) VALUES ('other', '\\x01') RETURNING id");
-		UUID foreign = insert("INSERT INTO destination (source_id, url) VALUES (?, 'https://example.com') RETURNING id",
+		UUID foreign = insert("INSERT INTO destination (source_id, signing_secret, url) VALUES (?, '\\x01', 'https://example.com') RETURNING id",
 				other);
 		String sql = "INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id";
 		assertRejected("delivery_destination_fkey", () -> insert(sql, source, event, foreign));
@@ -82,7 +82,7 @@ class SchemaTest {
 	@Test
 	void aDeliveryCannotClaimAnotherSourcesEvent() {
 		UUID other = insert("INSERT INTO source (name, signing_secret) VALUES ('other', '\\x01') RETURNING id");
-		UUID foreign = insert("INSERT INTO destination (source_id, url) VALUES (?, 'https://example.com') RETURNING id",
+		UUID foreign = insert("INSERT INTO destination (source_id, signing_secret, url) VALUES (?, '\\x01', 'https://example.com') RETURNING id",
 				other);
 		String sql = "INSERT INTO delivery (source_id, event_id, destination_id) VALUES (?, ?, ?) RETURNING id";
 		assertRejected("delivery_event_fkey", () -> insert(sql, other, event, foreign));
@@ -91,7 +91,7 @@ class SchemaTest {
 	@Test
 	void destinationMustBeHttp() {
 		assertRejected("destination_url_check",
-				() -> insert("INSERT INTO destination (source_id, url) VALUES (?, 'file:///etc/passwd') RETURNING id",
+				() -> insert("INSERT INTO destination (source_id, signing_secret, url) VALUES (?, '\\x01', 'file:///etc/passwd') RETURNING id",
 						source));
 	}
 

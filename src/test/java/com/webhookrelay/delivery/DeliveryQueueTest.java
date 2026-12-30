@@ -111,7 +111,7 @@ class DeliveryQueueTest {
 		insertDeliveries(1);
 		// A second destination of the same event, due earlier.
 		jdbc.sql("""
-				WITH d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/older' FROM source
+				WITH d AS (INSERT INTO destination (source_id, signing_secret, url) SELECT id, '\\x01', 'https://example.com/older' FROM source
 				           RETURNING id)
 				INSERT INTO delivery (source_id, event_id, destination_id, next_attempt_at)
 				SELECT e.source_id, e.id, d.id, now() - interval '1 minute' FROM event e, d
@@ -202,7 +202,7 @@ class DeliveryQueueTest {
 	private void insertDeliveries(int count) {
 		jdbc.sql("""
 				WITH s AS (INSERT INTO source (name, signing_secret) VALUES ('shop', '\\x01') RETURNING id),
-				d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/hook' FROM s RETURNING id),
+				d AS (INSERT INTO destination (source_id, signing_secret, url) SELECT id, '\\x01', 'https://example.com/hook' FROM s RETURNING id),
 				e AS (INSERT INTO event (source_id, external_id, content_type, body)
 				      SELECT s.id, 'evt_' || n, 'application/json', '{}' FROM s, generate_series(1, ?) n RETURNING id)
 				INSERT INTO delivery (source_id, event_id, destination_id) SELECT s.id, e.id, d.id FROM s, e, d

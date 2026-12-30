@@ -125,7 +125,7 @@ class DeliveryWorker {
 	private void deliver(ClaimedDelivery delivery) {
 		WebhookSender.Result result;
 		try {
-			byte[] key = secrets.find(delivery.sourceId()).orElseThrow();
+			byte[] key = secrets.findForDestination(delivery.destinationId()).orElseThrow();
 			result = sender.send(delivery.url(), delivery.externalId(), delivery.contentType(),
 					delivery.contentEncoding(), delivery.body(), key);
 		}

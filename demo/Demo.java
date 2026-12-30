@@ -79,11 +79,15 @@ public class Demo {
 
     static Source createSource(String name, String path) throws Exception {
         String source = admin("/api/sources", "{\"name\":\"" + name + "\"}");
-        byte[] secret = Base64.getDecoder().decode(field(source, "signingSecret").substring("whsec_".length()));
-        secrets.put(path, secret);
         String id = field(source, "id");
-        admin("/api/sources/" + id + "/destinations", "{\"url\":\"http://demo:9000" + path + "\"}");
-        return new Source(id, secret);
+        String destination = admin("/api/sources/" + id + "/destinations",
+                "{\"url\":\"http://demo:9000" + path + "\"}");
+        secrets.put(path, secretOf(destination)); // checks what the relay sends; the source's secret signs what we send
+        return new Source(id, secretOf(source));
+    }
+
+    static byte[] secretOf(String created) {
+        return Base64.getDecoder().decode(field(created, "signingSecret").substring("whsec_".length()));
     }
 
     static String send(Source source, String id, String signedBody, String sentBody) throws Exception {

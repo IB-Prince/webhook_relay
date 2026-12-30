@@ -82,7 +82,7 @@ class DeliveryWorkerTest {
 		});
 		destination.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 		destination.start();
-		when(secrets.find(any())).thenReturn(Optional.of(new byte[32]));
+		when(secrets.findForDestination(any())).thenReturn(Optional.of(new byte[32]));
 		var sender = new WebhookSender(InetAddressFilter.externalAddresses().or("127.0.0.0/8"), Duration.ofSeconds(5));
 		worker = new DeliveryWorker(queue, sender, secrets, Duration.ofSeconds(30));
 	}
@@ -119,7 +119,7 @@ class DeliveryWorkerTest {
 	void anInternalErrorDoesNotUseUpAnAttempt() {
 		insertDeliveries(1);
 		jdbc.sql("UPDATE delivery SET attempt_count = 7").update(); // only the last attempt is left
-		when(secrets.find(any())).thenThrow(new IllegalStateException("wrong encryption key"))
+		when(secrets.findForDestination(any())).thenThrow(new IllegalStateException("wrong encryption key"))
 			.thenReturn(Optional.of(new byte[32]));
 
 		deliverDueAndWaitFor("ABANDONED");
@@ -180,7 +180,7 @@ class DeliveryWorkerTest {
 	private void insertDeliveries(String path, int count) {
 		jdbc.sql("""
 				WITH s AS (INSERT INTO source (name, signing_secret) VALUES (?, '\\x01') RETURNING id),
-				d AS (INSERT INTO destination (source_id, url) SELECT id, ? FROM s RETURNING id),
+				d AS (INSERT INTO destination (source_id, signing_secret, url) SELECT id, '\\x01', ? FROM s RETURNING id),
 				e AS (INSERT INTO event (source_id, external_id, body)
 				      SELECT s.id, 'evt_' || n, '{}' FROM s, generate_series(1, ?) n RETURNING id)
 				INSERT INTO delivery (source_id, event_id, destination_id) SELECT s.id, e.id, d.id FROM s, e, d

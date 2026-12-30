@@ -141,10 +141,9 @@ class DeliveryTest {
 
 		String source = api("/api/sources", "{\"name\": \"" + UUID.randomUUID() + "\"}");
 		String id = JsonPath.read(source, "$.id");
-		key = Base64.getDecoder()
-			.decode(JsonPath.<String>read(source, "$.signingSecret").substring("whsec_".length()));
-		api("/api/sources/" + id + "/destinations",
-				"{\"url\": \"http://127.0.0.1:" + destination.getAddress().getPort() + "/hook\"}");
+		byte[] sourceKey = keyOf(source);
+		key = keyOf(api("/api/sources/" + id + "/destinations",
+				"{\"url\": \"http://127.0.0.1:" + destination.getAddress().getPort() + "/hook\"}"));
 
 		long now = Instant.now().getEpochSecond();
 		var request = HttpRequest.newBuilder(uri("/ingest/" + id));
@@ -154,11 +153,16 @@ class DeliveryTest {
 		var response = http.send(request
 			.header("webhook-id", "evt_1")
 			.header("webhook-timestamp", "" + now)
-			.header("webhook-signature", WebhookSignature.sign(key, "evt_1", now, "hello".getBytes(UTF_8)))
+			.header("webhook-signature", WebhookSignature.sign(sourceKey, "evt_1", now, "hello".getBytes(UTF_8)))
 			.POST(HttpRequest.BodyPublishers.ofString("hello"))
 			.build(), BodyHandlers.ofString());
 		assertThat(response.statusCode()).isEqualTo(202);
 		eventId = JsonPath.read(response.body(), "$.eventId");
+	}
+
+	private static byte[] keyOf(String created) {
+		return Base64.getDecoder()
+			.decode(JsonPath.<String>read(created, "$.signingSecret").substring("whsec_".length()));
 	}
 
 	private void awaitStatus(String status) {

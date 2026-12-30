@@ -24,7 +24,8 @@ class ApiDocsTest {
 			.extractingPath("$.paths")
 			.asMap()
 			.containsOnlyKeys("/ingest/{sourceId}", "/api/sources", "/api/sources/{sourceId}/destinations",
-						"/api/sources/{sourceId}/destinations/{destinationId}", "/api/sources/{sourceId}/secret",
+						"/api/sources/{sourceId}/destinations/{destinationId}",
+						"/api/sources/{sourceId}/destinations/{destinationId}/secret", "/api/sources/{sourceId}/secret",
 					"/api/events", "/api/events/{id}", "/api/deliveries", "/api/deliveries/{id}/replay");
 	}
 

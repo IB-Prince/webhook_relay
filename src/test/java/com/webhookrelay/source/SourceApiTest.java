@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
@@ -117,6 +118,30 @@ class SourceApiTest {
 	}
 
 	@Test
+	void destinationHasItsOwnSecretThatCanBeReplaced() throws Exception {
+		var source = createSource(uniqueName());
+		String id = read(source, "$.id");
+		var created = addDestination(id, PUBLIC_URL);
+		String path = "/api/sources/" + id + "/destinations/" + read(created, "$.id") + "/secret";
+		var replaced = post(path, "");
+		assertThat(replaced).hasStatusOk();
+		String first = read(created, "$.signingSecret");
+		String second = read(replaced, "$.signingSecret");
+		assertThat(List.of(read(source, "$.signingSecret"), first, second)).doesNotHaveDuplicates()
+			.allMatch((secret) -> secret.startsWith("whsec_"));
+		assertThat(get("/api/sources/" + id + "/destinations").getResponse().getContentAsString())
+			.doesNotContain("signingSecret", "whsec_");
+	}
+
+	@Test
+	void secretOfAnotherSourcesDestinationIsNotFound() throws Exception {
+		String source = read(createSource(uniqueName()), "$.id");
+		String other = read(createSource(uniqueName()), "$.id");
+		String destination = read(addDestination(source, PUBLIC_URL), "$.id");
+		assertProblem(post("/api/sources/" + other + "/destinations/" + destination + "/secret", ""), 404);
+	}
+
+	@Test
 	void secretOfAnUnknownSourceIsNotFound() {
 		assertProblem(post("/api/sources/" + UUID.randomUUID() + "/secret", ""), 404);
 	}
@@ -149,6 +174,7 @@ class SourceApiTest {
 		assertThat(mvc.get().uri("/api/sources")).hasStatus(401);
 		String source = "/api/sources/" + UUID.randomUUID();
 		assertThat(mvc.post().uri(source + "/secret")).hasStatus(401);
+		assertThat(mvc.post().uri(source + "/destinations/" + UUID.randomUUID() + "/secret")).hasStatus(401);
 		assertThat(mvc.patch().uri(source + "/destinations/" + UUID.randomUUID())).hasStatus(401);
 	}
 
