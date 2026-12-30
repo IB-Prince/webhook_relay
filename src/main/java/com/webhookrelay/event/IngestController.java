@@ -43,13 +43,15 @@ class IngestController {
 
 	@PostMapping("/ingest/{sourceId}")
 	@Operation(summary = "Receive a signed event",
-			description = "The body can have any content type, up to 1 MiB. Repeating an event ID is safe: it returns 202 "
-					+ "with duplicate = true and nothing new is stored.")
+			description = "The body can have any content type, up to 1 MiB. Repeating an event is safe: the same ID "
+					+ "and body return 202 with duplicate = true, and nothing new is stored.")
 	@RequestBody(required = true, content = @Content(mediaType = "*/*", schema = @Schema(type = "string")))
 	@ApiResponse(responseCode = "202", description = "Stored, or already stored earlier")
 	@ApiResponse(responseCode = "400", description = "Unusable webhook-id", content = @Content)
 	@ApiResponse(responseCode = "401", content = @Content,
 			description = "Unknown source, invalid signature, or timestamp more than 5 minutes from now")
+	@ApiResponse(responseCode = "409", description = "The webhook-id was already used with a different body",
+			content = @Content)
 	@ApiResponse(responseCode = "413", description = "Body larger than 1 MiB", content = @Content)
 	ResponseEntity<Accepted> receive(@PathVariable UUID sourceId,
 			@Parameter(required = true, description = "Unique per event: letters, digits, hyphens and underscores") //

@@ -107,7 +107,7 @@ source together. Deliveries already waiting are signed with the new secret.
 
 1. **Receive.** The signature and a timestamp no more than 5 minutes off are checked. The event and one delivery per
    destination are saved in one transaction, and only then is 202 returned. A unique constraint on source and event ID
-   makes duplicates harmless.
+   makes duplicates harmless. Reusing an ID with a different body returns 409, because the new body is not stored.
 2. **Claim.** A worker takes a due delivery with `FOR UPDATE SKIP LOCKED`, so workers never wait for each other or take
    the same row. It marks the row with a 60-second lease and a random token, then commits.
 3. **Send.** The request is sent with no database lock held, and has 15 seconds in total. Redirects are not followed.

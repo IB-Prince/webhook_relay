@@ -122,6 +122,23 @@ class IngestTest {
 	}
 
 	@Test
+	void aReusedIdWithADifferentBodyIsAConflict() throws Exception {
+		addDestination("https://93.184.215.14/a");
+		assertThat(send("evt_1", BODY).statusCode()).isEqualTo(202);
+
+		var conflict = send("evt_1", "{}".getBytes(UTF_8));
+		assertThat(conflict.statusCode()).as(conflict.body()).isEqualTo(409);
+		assertThat(conflict.headers().firstValue("content-type")).hasValue("application/problem+json");
+		assertThat(jdbc.sql("SELECT body FROM event WHERE source_id = ?::uuid").param(source).query(byte[].class).single())
+			.isEqualTo(BODY);
+		assertThat(deliveries()).isEqualTo(1);
+
+		var repeated = send("evt_1", BODY);
+		assertThat(repeated.statusCode()).isEqualTo(202);
+		assertThat((Boolean) JsonPath.read(repeated.body(), "$.duplicate")).isTrue();
+	}
+
+	@Test
 	void badSignatureIsRejected() throws Exception {
 		key = new byte[32];
 		assertRejected(send("evt_1", BODY), 401);

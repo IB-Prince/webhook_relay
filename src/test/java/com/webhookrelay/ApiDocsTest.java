@@ -34,7 +34,7 @@ class ApiDocsTest {
 		assertThat(docs).bodyJson()
 			.extractingPath("$.paths['/ingest/{sourceId}'].post.responses")
 			.asMap()
-			.containsKeys("202", "400", "401", "413");
+			.containsKeys("202", "400", "401", "409", "413");
 		assertThat(docs).bodyJson()
 			.extractingPath("$.paths['/ingest/{sourceId}'].post.requestBody.content")
 			.asMap()
