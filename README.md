@@ -88,6 +88,21 @@ curl -H 'content-type: application/json' -H "webhook-id: $ID" -H "webhook-timest
 
 The relay signs what it sends in the same way, with the same secret and a new timestamp.
 
+## Stop a destination or replace a secret
+
+```bash
+curl -u admin -X PATCH -H 'content-type: application/json' -d '{"enabled":false}' \
+  http://localhost:8080/api/sources/SOURCE_ID/destinations/DESTINATION_ID
+
+curl -u admin -X POST http://localhost:8080/api/sources/SOURCE_ID/secret
+```
+
+Disabling a destination pauses the deliveries already waiting for it, and `{"enabled":true}` resumes them. A request that
+is already being sent will finish. Events that arrive while it is disabled are not sent to it, even later.
+
+A new secret is shown once and the old one stops working immediately, so update the sender and every receiver of that
+source together. Deliveries already waiting are signed with the new secret.
+
 ## How it works
 
 1. **Receive.** The signature and a timestamp no more than 5 minutes off are checked. The event and one delivery per
@@ -136,7 +151,7 @@ and succeeded on the second attempt; the destination received it twice, as descr
   still have an old request in flight, which is one more reason for receivers to check `webhook-id`.
 - **Shared slots.** Each instance sends 10 requests at a time, so several very slow destinations can delay the others.
 - **Storage grows.** Events are never deleted automatically.
-- **Destinations cannot be edited or removed through the API**, and new ones receive only later events.
+- **Destinations can be disabled but not edited or removed**, and new ones receive only later events.
 - **One admin account**, and no limit on how often someone can call the API or try a password.
 - **Signature format.** Services with their own format, such as GitHub and Stripe, cannot send to the relay directly.
 - **Shared secret.** All destinations of a source see signatures made with the same secret, so whoever runs one could

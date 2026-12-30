@@ -82,6 +82,45 @@ class SourceApiTest {
 		assertProblem(addDestination(id, PUBLIC_URL), 409);
 	}
 
+	@Test
+	void destinationCanBeDisabledAndEnabledAgain() throws Exception {
+		String source = read(createSource(uniqueName()), "$.id");
+		String destination = read(addDestination(source, PUBLIC_URL), "$.id");
+		for (boolean enabled : new boolean[] { false, true }) {
+			assertThat(setEnabled(source, destination, "{\"enabled\": " + enabled + "}")).hasStatusOk()
+				.bodyJson()
+				.extractingPath("$.enabled")
+				.isEqualTo(enabled);
+			assertThat(get("/api/sources/" + source + "/destinations")).bodyJson()
+				.extractingPath("$[0].enabled")
+				.isEqualTo(enabled);
+		}
+	}
+
+	@Test
+	void destinationIsFoundOnlyUnderItsOwnSource() throws Exception {
+		String source = read(createSource(uniqueName()), "$.id");
+		String other = read(createSource(uniqueName()), "$.id");
+		String destination = read(addDestination(source, PUBLIC_URL), "$.id");
+		assertProblem(setEnabled(other, destination, "{\"enabled\": false}"), 404);
+		assertThat(get("/api/sources/" + source + "/destinations")).bodyJson()
+			.extractingPath("$[0].enabled")
+			.isEqualTo(true);
+	}
+
+	@Test
+	void enabledMustBeGiven() throws Exception {
+		String source = read(createSource(uniqueName()), "$.id");
+		var response = setEnabled(source, read(addDestination(source, PUBLIC_URL), "$.id"), "{}");
+		assertProblem(response, 400);
+		assertThat(response).bodyJson().hasPath("$.errors.enabled");
+	}
+
+	@Test
+	void secretOfAnUnknownSourceIsNotFound() {
+		assertProblem(post("/api/sources/" + UUID.randomUUID() + "/secret", ""), 404);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "http://localhost/x", "http://127.0.0.1/x", "http://10.0.0.5/x", "http://172.16.0.1/x",
 			"http://192.168.1.1/x", "http://169.254.169.254/latest/meta-data", "http://100.64.0.1/x",
@@ -108,6 +147,9 @@ class SourceApiTest {
 	@Test
 	void sourcesNeedAdminCredentials() {
 		assertThat(mvc.get().uri("/api/sources")).hasStatus(401);
+		String source = "/api/sources/" + UUID.randomUUID();
+		assertThat(mvc.post().uri(source + "/secret")).hasStatus(401);
+		assertThat(mvc.patch().uri(source + "/destinations/" + UUID.randomUUID())).hasStatus(401);
 	}
 
 	private MvcTestResult createSource(String name) {
@@ -116,6 +158,15 @@ class SourceApiTest {
 
 	private MvcTestResult addDestination(String sourceId, String url) {
 		return post("/api/sources/" + sourceId + "/destinations", "{\"url\": \"" + url + "\"}");
+	}
+
+	private MvcTestResult setEnabled(String sourceId, String destinationId, String json) {
+		return mvc.patch()
+			.uri("/api/sources/" + sourceId + "/destinations/" + destinationId)
+			.with(httpBasic("admin", "test-only-password"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json)
+			.exchange();
 	}
 
 	private MvcTestResult post(String path, String json) {

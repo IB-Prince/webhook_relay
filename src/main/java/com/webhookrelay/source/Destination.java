@@ -42,6 +42,10 @@ class Destination {
 		return enabled;
 	}
 
+	void setEnabled(boolean enabled) {
+		this.enabled = enabled;
+	}
+
 	Instant getCreatedAt() {
 		return createdAt;
 	}

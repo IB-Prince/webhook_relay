@@ -25,15 +25,18 @@ class DeliveryQueue {
 		this.jdbc = jdbc;
 	}
 
-	/** Takes the delivery that has been due longest. SKIP LOCKED makes workers pass over rows another is claiming. */
+	/**
+	 * Takes the delivery that has been due longest, leaving those of disabled destinations waiting. SKIP LOCKED makes
+	 * workers pass over rows another is claiming.
+	 */
 	Optional<ClaimedDelivery> claim() {
 		return jdbc.sql("""
 				WITH due AS (
-				    SELECT id FROM delivery
-				    WHERE status = 'PENDING' AND next_attempt_at <= now()
-				    ORDER BY next_attempt_at
+				    SELECT d.id FROM delivery d JOIN destination dest ON dest.id = d.destination_id
+				    WHERE d.status = 'PENDING' AND d.next_attempt_at <= now() AND dest.enabled
+				    ORDER BY d.next_attempt_at
 				    LIMIT 1
-				    FOR UPDATE SKIP LOCKED
+				    FOR UPDATE OF d SKIP LOCKED
 				), claimed AS (
 				    UPDATE delivery d
 				    SET status = 'IN_PROGRESS', attempt_count = attempt_count + 1,

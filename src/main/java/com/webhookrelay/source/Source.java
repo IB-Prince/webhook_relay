@@ -40,6 +40,10 @@ class Source {
 		return signingSecret;
 	}
 
+	void setSigningSecret(byte[] encryptedSecret) {
+		this.signingSecret = encryptedSecret;
+	}
+
 	Instant getCreatedAt() {
 		return createdAt;
 	}

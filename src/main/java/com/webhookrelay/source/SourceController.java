@@ -10,12 +10,14 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -34,12 +36,21 @@ class SourceController {
 	}
 
 	record CreatedSource(UUID id, String name, String signingSecret, Instant createdAt) {
+
+		static CreatedSource of(Source source, byte[] secret) {
+			return new CreatedSource(source.getId(), source.getName(),
+					"whsec_" + Base64.getEncoder().encodeToString(secret), source.getCreatedAt());
+		}
+
 	}
 
 	record SourceView(UUID id, String name, Instant createdAt) {
 	}
 
 	record CreateDestination(@NotBlank @Size(max = 2048) String url) {
+	}
+
+	record UpdateDestination(@NotNull Boolean enabled) {
 	}
 
 	record DestinationView(UUID id, String url, boolean enabled, Instant createdAt) {
@@ -73,12 +84,9 @@ class SourceController {
 	@ResponseStatus(HttpStatus.CREATED)
 	@Operation(summary = "Create a source", description = "The signing secret is shown only in this response.")
 	CreatedSource create(@Valid @RequestBody CreateSource request) {
-		byte[] secret = new byte[32];
-		random.nextBytes(secret);
+		byte[] secret = newSecret();
 		try {
-			Source source = sources.saveAndFlush(new Source(request.name(), cipher.encrypt(secret)));
-			return new CreatedSource(source.getId(), source.getName(),
-					"whsec_" + Base64.getEncoder().encodeToString(secret), source.getCreatedAt());
+			return CreatedSource.of(sources.saveAndFlush(new Source(request.name(), cipher.encrypt(secret))), secret);
 		}
 		catch (DataIntegrityViolationException ex) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "A source with this name already exists", ex);
@@ -92,6 +100,17 @@ class SourceController {
 			.stream()
 			.map((source) -> new SourceView(source.getId(), source.getName(), source.getCreatedAt()))
 			.toList();
+	}
+
+	@PostMapping("/{sourceId}/secret")
+	@Operation(summary = "Replace the signing secret",
+			description = "The new secret is shown only in this response. The old one stops working at once, for events "
+					+ "sent to the relay and for deliveries signed by it, including those already waiting.")
+	CreatedSource replaceSecret(@PathVariable UUID sourceId) {
+		Source source = sources.findById(sourceId).orElseThrow(SourceController::sourceNotFound);
+		byte[] secret = newSecret();
+		source.setSigningSecret(cipher.encrypt(secret));
+		return CreatedSource.of(sources.save(source), secret);
 	}
 
 	@PostMapping("/{sourceId}/destinations")
@@ -108,6 +127,18 @@ class SourceController {
 		}
 	}
 
+	@PatchMapping("/{sourceId}/destinations/{destinationId}")
+	@Operation(summary = "Disable or enable a destination",
+			description = "Disabling pauses the deliveries already waiting, and enabling resumes them. Events that arrive "
+					+ "while a destination is disabled are not sent to it, even later.")
+	DestinationView updateDestination(@PathVariable UUID sourceId, @PathVariable UUID destinationId,
+			@Valid @RequestBody UpdateDestination request) {
+		Destination destination = destinations.findByIdAndSourceId(destinationId, sourceId)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Destination not found"));
+		destination.setEnabled(request.enabled());
+		return DestinationView.of(destinations.save(destination));
+	}
+
 	@GetMapping("/{sourceId}/destinations")
 	@Operation(summary = "List the destinations of a source")
 	List<DestinationView> listDestinations(@PathVariable UUID sourceId) {
@@ -117,8 +148,18 @@ class SourceController {
 
 	private void requireSource(UUID sourceId) {
 		if (!sources.existsById(sourceId)) {
-			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Source not found");
+			throw sourceNotFound();
 		}
+	}
+
+	private static ResponseStatusException sourceNotFound() {
+		return new ResponseStatusException(HttpStatus.NOT_FOUND, "Source not found");
+	}
+
+	private byte[] newSecret() {
+		byte[] secret = new byte[32];
+		random.nextBytes(secret);
+		return secret;
 	}
 
 }

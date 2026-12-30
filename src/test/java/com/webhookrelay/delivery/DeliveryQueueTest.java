@@ -95,6 +95,17 @@ class DeliveryQueueTest {
 	}
 
 	@Test
+	void aDisabledDestinationIsPausedUntilItIsEnabledAgain() {
+		insertDeliveries(1);
+		jdbc.sql("UPDATE destination SET enabled = false").update();
+		assertThat(queue.claim()).isEmpty();
+		assertThat(status()).isEqualTo("PENDING");
+
+		jdbc.sql("UPDATE destination SET enabled = true").update();
+		assertThat(queue.claim()).isPresent();
+	}
+
+	@Test
 	void successIsFinal() {
 		insertDeliveries(1);
 		assertThat(queue.succeed(queue.claim().orElseThrow(), 204)).isTrue();

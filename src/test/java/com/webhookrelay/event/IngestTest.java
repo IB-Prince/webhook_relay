@@ -128,6 +128,17 @@ class IngestTest {
 	}
 
 	@Test
+	void aReplacedSecretStopsWorkingAtOnce() throws Exception {
+		var replaced = api("/api/sources/" + source + "/secret", "");
+		assertThat(replaced.statusCode()).as(replaced.body()).isEqualTo(200);
+		assertRejected(send("evt_1", BODY), 401);
+
+		String secret = JsonPath.read(replaced.body(), "$.signingSecret");
+		key = Base64.getDecoder().decode(secret.substring("whsec_".length()));
+		assertThat(send("evt_1", BODY).statusCode()).isEqualTo(202);
+	}
+
+	@Test
 	void oldTimestampIsRejected() throws Exception {
 		var old = request("evt_1", Instant.now().minusSeconds(360).getEpochSecond(), BODY);
 		assertRejected(http.send(old, BodyHandlers.ofString()), 401);
