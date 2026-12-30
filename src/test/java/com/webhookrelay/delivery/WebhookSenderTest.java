@@ -83,8 +83,8 @@ class WebhookSenderTest {
 	@Test
 	void cookiesAreNotRemembered() {
 		var sender = new WebhookSender(LOCAL_ALLOWED, Duration.ofSeconds(5));
-		sender.send(url("127.0.0.1"), "evt_1", null, BODY, KEY);
-		sender.send(url("127.0.0.1"), "evt_2", null, BODY, KEY);
+		sender.send(url("127.0.0.1"), "evt_1", null, null, BODY, KEY);
+		sender.send(url("127.0.0.1"), "evt_2", null, null, BODY, KEY);
 		assertThat(received).hasSize(2);
 		assertThat(received.get(1)).doesNotContainKey("Cookie");
 	}
@@ -125,7 +125,7 @@ class WebhookSenderTest {
 			});
 			var started = Instant.now();
 			var result = new WebhookSender(LOCAL_ALLOWED, Duration.ofMillis(500))
-				.send("http://127.0.0.1:" + slow.getLocalPort(), "evt_1", null, BODY, KEY);
+				.send("http://127.0.0.1:" + slow.getLocalPort(), "evt_1", null, null, BODY, KEY);
 			assertThat(result.httpStatus()).isNull();
 			assertThat(result.error()).contains("No complete response within");
 			assertThat(Duration.between(started, Instant.now())).isLessThan(Duration.ofSeconds(3));
@@ -133,7 +133,7 @@ class WebhookSenderTest {
 	}
 
 	private WebhookSender.Result send(InetAddressFilter allowed, String host) {
-		return new WebhookSender(allowed, Duration.ofSeconds(5)).send(url(host), "evt_1", "application/json", BODY, KEY);
+		return new WebhookSender(allowed, Duration.ofSeconds(5)).send(url(host), "evt_1", "application/json", null, BODY, KEY);
 	}
 
 	private String url(String host) {

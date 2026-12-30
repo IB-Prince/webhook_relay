@@ -62,7 +62,7 @@ class DeliveryQueue {
 				    SET outcome = 'IN_PROGRESS', error = NULL, started_at = now(), finished_at = NULL
 				)
 				SELECT c.id, c.lease_token, c.run, c.attempt_count, c.destination_id, e.source_id, dest.url,
-				       e.external_id, e.content_type, e.body
+				       e.external_id, e.content_type, e.content_encoding, e.body
 				FROM claimed c
 				JOIN event e ON e.id = c.event_id
 				JOIN destination dest ON dest.id = c.destination_id

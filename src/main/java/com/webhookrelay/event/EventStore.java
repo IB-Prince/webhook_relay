@@ -26,12 +26,13 @@ class EventStore {
 
 	/** Saves the event and its deliveries together. The unique constraint, not Java, decides what is a duplicate. */
 	@Transactional
-	public Stored save(UUID sourceId, String externalId, String contentType, byte[] body) {
+	public Stored save(UUID sourceId, String externalId, String contentType, String contentEncoding, byte[] body) {
 		Optional<UUID> inserted = jdbc.sql("""
-				INSERT INTO event (source_id, external_id, content_type, body) VALUES (?, ?, ?, ?)
+				INSERT INTO event (source_id, external_id, content_type, content_encoding, body)
+				VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT (source_id, external_id) DO NOTHING
 				RETURNING id
-				""").params(sourceId, externalId, contentType, body).query(UUID.class).optional();
+				""").params(sourceId, externalId, contentType, contentEncoding, body).query(UUID.class).optional();
 		if (inserted.isEmpty()) {
 			Existing existing = jdbc
 				.sql("SELECT id, body = ? AS same_body FROM event WHERE source_id = ? AND external_id = ?")

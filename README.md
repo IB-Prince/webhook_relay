@@ -87,6 +87,7 @@ curl -H 'content-type: application/json' -H "webhook-id: $ID" -H "webhook-timest
 ```
 
 The relay signs what it sends in the same way, with the same secret and a new timestamp.
+The body is passed on byte for byte, with its `Content-Type` and `Content-Encoding`. Other headers are not passed on.
 
 ## Stop a destination or replace a secret
 

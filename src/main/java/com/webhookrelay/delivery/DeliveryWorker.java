@@ -126,7 +126,8 @@ class DeliveryWorker {
 		WebhookSender.Result result;
 		try {
 			byte[] key = secrets.find(delivery.sourceId()).orElseThrow();
-			result = sender.send(delivery.url(), delivery.externalId(), delivery.contentType(), delivery.body(), key);
+			result = sender.send(delivery.url(), delivery.externalId(), delivery.contentType(),
+					delivery.contentEncoding(), delivery.body(), key);
 		}
 		catch (RuntimeException ex) {
 			// Our fault, for example a wrong encryption key, so it must not push a good event towards the dead letters.

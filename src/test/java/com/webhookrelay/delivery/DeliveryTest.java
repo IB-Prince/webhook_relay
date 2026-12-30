@@ -52,6 +52,8 @@ class DeliveryTest {
 
 	private final List<String> received = new CopyOnWriteArrayList<>();
 
+	private final List<String> contentHeaders = new CopyOnWriteArrayList<>();
+
 	private final List<Boolean> validSignatures = new CopyOnWriteArrayList<>();
 
 	private HttpServer destination;
@@ -97,6 +99,14 @@ class DeliveryTest {
 		assertThat(attempts()).hasSize(9).contains("1:SUCCEEDED:200");
 	}
 
+	/** The body is passed on as it came, so without this header the receiver could not unpack it. */
+	@Test
+	void contentTypeAndEncodingArePassedOn() throws Exception {
+		sendEventTo((request) -> 200, "content-type", "application/json", "content-encoding", "gzip");
+		awaitStatus("SUCCEEDED");
+		assertThat(contentHeaders).containsExactly("application/json:gzip");
+	}
+
 	@Test
 	void aDeliveryLeftBehindByACrashedWorkerIsSentAgain() throws Exception {
 		sendEventTo((request) -> 200);
@@ -113,7 +123,7 @@ class DeliveryTest {
 		assertThat(received).hasSize(2);
 	}
 
-	private void sendEventTo(IntUnaryOperator statusForRequest) throws Exception {
+	private void sendEventTo(IntUnaryOperator statusForRequest, String... extraHeaders) throws Exception {
 		destination = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
 		destination.createContext("/", (exchange) -> {
 			var headers = exchange.getRequestHeaders();
@@ -122,6 +132,7 @@ class DeliveryTest {
 			validSignatures.add(WebhookSignature
 				.sign(key, webhookId, Long.parseLong(headers.getFirst("webhook-timestamp")), body)
 				.equals(headers.getFirst("webhook-signature")));
+			contentHeaders.add(headers.getFirst("content-type") + ":" + headers.getFirst("content-encoding"));
 			received.add(webhookId + ":" + new String(body, UTF_8));
 			exchange.sendResponseHeaders(statusForRequest.applyAsInt(received.size()), -1);
 			exchange.close();
@@ -136,7 +147,11 @@ class DeliveryTest {
 				"{\"url\": \"http://127.0.0.1:" + destination.getAddress().getPort() + "/hook\"}");
 
 		long now = Instant.now().getEpochSecond();
-		var response = http.send(HttpRequest.newBuilder(uri("/ingest/" + id))
+		var request = HttpRequest.newBuilder(uri("/ingest/" + id));
+		if (extraHeaders.length > 0) {
+			request.headers(extraHeaders);
+		}
+		var response = http.send(request
 			.header("webhook-id", "evt_1")
 			.header("webhook-timestamp", "" + now)
 			.header("webhook-signature", WebhookSignature.sign(key, "evt_1", now, "hello".getBytes(UTF_8)))

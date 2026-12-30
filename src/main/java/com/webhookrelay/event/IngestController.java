@@ -63,6 +63,8 @@ class IngestController {
 			@RequestHeader(name = "webhook-signature", defaultValue = "") String signature,
 			@Parameter(hidden = true) //
 			@RequestHeader(name = HttpHeaders.CONTENT_TYPE, required = false) String contentType,
+			@Parameter(hidden = true) //
+			@RequestHeader(name = HttpHeaders.CONTENT_ENCODING, required = false) String contentEncoding,
 			@Parameter(hidden = true) InputStream input) throws IOException {
 		if (id.isEmpty() || timestamp.isEmpty() || signature.isEmpty()) {
 			throw unauthorized();
@@ -80,7 +82,7 @@ class IngestController {
 		if (!WebhookSignature.isValid(key, id, timestamp, signature, body, Instant.now())) {
 			throw unauthorized();
 		}
-		var stored = events.save(sourceId, id, contentType, body);
+		var stored = events.save(sourceId, id, contentType, contentEncoding, body);
 		// A fixed type, because an Accept header we cannot satisfy would turn a stored event into a 406.
 		return ResponseEntity.accepted()
 			.contentType(MediaType.APPLICATION_JSON)

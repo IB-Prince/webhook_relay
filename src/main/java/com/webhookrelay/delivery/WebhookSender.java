@@ -66,7 +66,7 @@ class WebhookSender {
 			.build(settings);
 	}
 
-	Result send(String url, String id, String contentType, byte[] body, byte[] key) {
+	Result send(String url, String id, String contentType, String contentEncoding, byte[] body, byte[] key) {
 		long timestamp = Instant.now().getEpochSecond();
 		var request = new HttpPost(URI.create(url));
 		request.setHeader("User-Agent", "webhook-relay");
@@ -75,6 +75,9 @@ class WebhookSender {
 		request.setHeader("webhook-signature", WebhookSignature.sign(key, id, timestamp, body));
 		if (contentType != null) {
 			request.setHeader("Content-Type", contentType);
+		}
+		if (contentEncoding != null) {
+			request.setHeader("Content-Encoding", contentEncoding);
 		}
 		request.setEntity(new ByteArrayEntity(body, null));
 
