@@ -149,7 +149,8 @@ and succeeded on the second attempt; the destination received it twice, as descr
 
 - **Frozen workers.** The database allows one valid lease holder. A process that freezes for longer than its lease could
   still have an old request in flight, which is one more reason for receivers to check `webhook-id`.
-- **Shared slots.** Each instance sends 10 requests at a time, so several very slow destinations can delay the others.
+- **Shared slots.** Each instance sends 10 requests at a time, at most 3 of them to one destination. One hanging
+  destination cannot block the others, but four at once still can.
 - **Storage grows.** Events are never deleted automatically.
 - **Destinations can be disabled but not edited or removed**, and new ones receive only later events.
 - **One admin account**, and no limit on how often someone can call the API or try a password.

@@ -2,7 +2,6 @@ package com.webhookrelay.delivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -14,9 +13,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.sun.net.httpserver.HttpServer;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +46,14 @@ class DeliveryWorkerTest {
 
 	private final SourceSecrets secrets = mock();
 
+	private final CountDownLatch testFinished = new CountDownLatch(1);
+
+	private final AtomicInteger hangingRequests = new AtomicInteger();
+
+	private final AtomicInteger atOnce = new AtomicInteger();
+
+	private final AtomicInteger mostAtOnce = new AtomicInteger();
+
 	private HttpServer destination;
 
 	private DeliveryWorker worker;
@@ -58,6 +68,19 @@ class DeliveryWorkerTest {
 			exchange.sendResponseHeaders(200, -1);
 			exchange.close();
 		});
+		destination.createContext("/hanging", (exchange) -> {
+			hangingRequests.incrementAndGet();
+			await(testFinished);
+			exchange.close();
+		});
+		destination.createContext("/fast", (exchange) -> {
+			mostAtOnce.accumulateAndGet(atOnce.incrementAndGet(), Math::max);
+			sleep(50);
+			atOnce.decrementAndGet();
+			exchange.sendResponseHeaders(200, -1);
+			exchange.close();
+		});
+		destination.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 		destination.start();
 		when(secrets.find(any())).thenReturn(Optional.of(new byte[32]));
 		var sender = new WebhookSender(InetAddressFilter.externalAddresses().or("127.0.0.0/8"), Duration.ofSeconds(5));
@@ -65,7 +88,9 @@ class DeliveryWorkerTest {
 	}
 
 	@AfterEach
-	void stop() {
+	void stop() throws Exception {
+		testFinished.countDown();
+		worker.stop();
 		destination.stop(0);
 		emptyTheQueue();
 	}
@@ -110,23 +135,56 @@ class DeliveryWorkerTest {
 		assertThat(statuses()).containsExactly("SUCCEEDED");
 	}
 
+	@Test
+	void aHangingDestinationDoesNotBlockTheOthers() {
+		insertDeliveries("/hanging", 12);
+		insertDeliveries("/fast", 1); // due last, so it is behind the whole backlog
+		startInBackground();
+		Awaitility.await().atMost(Duration.ofSeconds(3)).untilAsserted(() -> assertThat(statuses()).contains("SUCCEEDED"));
+		assertThat(hangingRequests).hasValue(3);
+	}
+
+	@Test
+	void theLimitKeepsAFastDestinationBusyWithoutWaitingForTheNextPoll() {
+		insertDeliveries("/fast", 30);
+		startInBackground();
+		// Three per one-second poll would take about 10 seconds.
+		Awaitility.await().atMost(Duration.ofSeconds(4)).untilAsserted(() -> assertThat(statuses()).containsOnly("SUCCEEDED"));
+		assertThat(mostAtOnce).hasValue(3);
+	}
+
+	private void startInBackground() {
+		Thread.startVirtualThread(() -> {
+			try {
+				worker.deliverDue();
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+		});
+	}
+
 	/** Expects the delivery to have only attempt 8. */
 	private void deliverDueAndWaitFor(String outcome) {
 		assertThatCode(worker::deliverDue).doesNotThrowAnyException();
-		await().atMost(Duration.ofSeconds(5))
+		Awaitility.await().atMost(Duration.ofSeconds(5))
 			.untilAsserted(
 					() -> assertThat(jdbc.sql("SELECT attempt_no || ':' || outcome FROM delivery_attempt").query(String.class).list())
 						.containsExactly("8:" + outcome));
 	}
 
 	private void insertDeliveries(int count) {
+		insertDeliveries("/hook", count);
+	}
+
+	private void insertDeliveries(String path, int count) {
 		jdbc.sql("""
-				WITH s AS (INSERT INTO source (name, signing_secret) VALUES ('shop', '\\x01') RETURNING id),
+				WITH s AS (INSERT INTO source (name, signing_secret) VALUES (?, '\\x01') RETURNING id),
 				d AS (INSERT INTO destination (source_id, url) SELECT id, ? FROM s RETURNING id),
 				e AS (INSERT INTO event (source_id, external_id, body)
 				      SELECT s.id, 'evt_' || n, '{}' FROM s, generate_series(1, ?) n RETURNING id)
 				INSERT INTO delivery (event_id, destination_id) SELECT e.id, d.id FROM e, d
-				""").params("http://127.0.0.1:" + destination.getAddress().getPort() + "/hook", count).update();
+				""").params(path, "http://127.0.0.1:" + destination.getAddress().getPort() + path, count).update();
 	}
 
 	private List<String> statuses() {
@@ -135,6 +193,15 @@ class DeliveryWorkerTest {
 
 	private void emptyTheQueue() {
 		jdbc.sql("TRUNCATE source CASCADE").update();
+	}
+
+	private static void await(CountDownLatch latch) {
+		try {
+			latch.await(20, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	private static void sleep(long millis) {

@@ -2,6 +2,7 @@ package com.webhookrelay.delivery;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,17 +27,28 @@ class DeliveryQueue {
 	}
 
 	/**
-	 * Takes the delivery that has been due longest, leaving those of disabled destinations waiting. SKIP LOCKED makes
-	 * workers pass over rows another is claiming.
+	 * Takes the delivery that has been due longest, leaving those of disabled destinations waiting. It looks at the
+	 * oldest delivery of each destination, so a long backlog of one that must be skipped costs nothing. SKIP LOCKED
+	 * makes workers pass over rows another is claiming.
+	 * @param skip destinations that must not get another request now
 	 */
-	Optional<ClaimedDelivery> claim() {
+	Optional<ClaimedDelivery> claim(Set<UUID> skip) {
 		return jdbc.sql("""
 				WITH due AS (
-				    SELECT d.id FROM delivery d JOIN destination dest ON dest.id = d.destination_id
-				    WHERE d.status = 'PENDING' AND d.next_attempt_at <= now() AND dest.enabled
-				    ORDER BY d.next_attempt_at
+				    SELECT d.id
+				    FROM (SELECT dest.id, (SELECT min(next_attempt_at) FROM delivery
+				                           WHERE destination_id = dest.id AND status = 'PENDING') AS due_at
+				          FROM destination dest
+				          WHERE dest.enabled AND dest.id <> ALL (:skip::uuid[])
+				          ORDER BY due_at) waiting
+				    CROSS JOIN LATERAL (
+				        SELECT id FROM delivery
+				        WHERE destination_id = waiting.id AND status = 'PENDING' AND next_attempt_at <= now()
+				        ORDER BY next_attempt_at
+				        LIMIT 1
+				        FOR UPDATE SKIP LOCKED) d
+				    WHERE waiting.due_at <= now()
 				    LIMIT 1
-				    FOR UPDATE OF d SKIP LOCKED
 				), claimed AS (
 				    UPDATE delivery d
 				    SET status = 'IN_PROGRESS', attempt_count = attempt_count + 1,
@@ -49,12 +61,16 @@ class DeliveryQueue {
 				    ON CONFLICT (delivery_id, run, attempt_no) DO UPDATE -- only after release()
 				    SET outcome = 'IN_PROGRESS', error = NULL, started_at = now(), finished_at = NULL
 				)
-				SELECT c.id, c.lease_token, c.run, c.attempt_count, e.source_id, dest.url, e.external_id, e.content_type,
-				       e.body
+				SELECT c.id, c.lease_token, c.run, c.attempt_count, c.destination_id, e.source_id, dest.url,
+				       e.external_id, e.content_type, e.body
 				FROM claimed c
 				JOIN event e ON e.id = c.event_id
 				JOIN destination dest ON dest.id = c.destination_id
-				""").param("leaseSeconds", LEASE.toSeconds()).query(ClaimedDelivery.class).optional();
+				""")
+			.param("leaseSeconds", LEASE.toSeconds())
+			.param("skip", skip.stream().map(UUID::toString).toArray(String[]::new))
+			.query(ClaimedDelivery.class)
+			.optional();
 	}
 
 	/** @return false if the lease was lost, in which case nothing is changed */

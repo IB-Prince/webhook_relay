@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -57,7 +58,7 @@ class DeliveryQueueTest {
 					start.await();
 					List<UUID> claimed = new ArrayList<>();
 					Optional<ClaimedDelivery> next;
-					while ((next = queue.claim()).isPresent()) {
+					while ((next = queue.claim(Set.of())).isPresent()) {
 						claimed.add(next.get().id());
 					}
 					return claimed;
@@ -76,8 +77,8 @@ class DeliveryQueueTest {
 	void aSecondWorkerSkipsALockedDeliveryInsteadOfWaiting() {
 		insertDeliveries(1);
 		new TransactionTemplate(transactions).executeWithoutResult((tx) -> {
-			assertThat(queue.claim()).isPresent(); // not committed yet, so the row is still locked
-			var other = CompletableFuture.supplyAsync(queue::claim).orTimeout(5, TimeUnit.SECONDS).join();
+			assertThat(queue.claim(Set.of())).isPresent(); // not committed yet, so the row is still locked
+			var other = CompletableFuture.supplyAsync(() -> queue.claim(Set.of())).orTimeout(5, TimeUnit.SECONDS).join();
 			assertThat(other).isEmpty();
 		});
 	}
@@ -85,7 +86,7 @@ class DeliveryQueueTest {
 	@Test
 	void claimCarriesEverythingNeededToSend() {
 		insertDeliveries(1);
-		var delivery = queue.claim().orElseThrow();
+		var delivery = queue.claim(Set.of()).orElseThrow();
 		assertThat(delivery.attemptCount()).isEqualTo(1);
 		assertThat(delivery.url()).isEqualTo("https://example.com/hook");
 		assertThat(delivery.externalId()).isEqualTo("evt_1");
@@ -98,31 +99,49 @@ class DeliveryQueueTest {
 	void aDisabledDestinationIsPausedUntilItIsEnabledAgain() {
 		insertDeliveries(1);
 		jdbc.sql("UPDATE destination SET enabled = false").update();
-		assertThat(queue.claim()).isEmpty();
+		assertThat(queue.claim(Set.of())).isEmpty();
 		assertThat(status()).isEqualTo("PENDING");
 
 		jdbc.sql("UPDATE destination SET enabled = true").update();
-		assertThat(queue.claim()).isPresent();
+		assertThat(queue.claim(Set.of())).isPresent();
+	}
+
+	@Test
+	void theLongestDueDeliveryOfADestinationThatIsNotSkippedComesFirst() {
+		insertDeliveries(1);
+		// A second destination of the same event, due earlier.
+		jdbc.sql("""
+				WITH d AS (INSERT INTO destination (source_id, url) SELECT id, 'https://example.com/older' FROM source
+				           RETURNING id)
+				INSERT INTO delivery (event_id, destination_id, next_attempt_at)
+				SELECT e.id, d.id, now() - interval '1 minute' FROM event e, d
+				""").update();
+		var older = jdbc.sql("SELECT id FROM destination WHERE url LIKE '%/older'").query(UUID.class).single();
+		var skipping = queue.claim(Set.of(older)).orElseThrow();
+		assertThat(skipping.url()).isEqualTo("https://example.com/hook");
+		assertThat(queue.claim(Set.of(older))).isEmpty();
+		queue.fail(skipping, 500, "HTTP 500", Duration.ZERO);
+		assertThat(queue.claim(Set.of()).orElseThrow().destinationId()).isEqualTo(older);
 	}
 
 	@Test
 	void successIsFinal() {
 		insertDeliveries(1);
-		assertThat(queue.succeed(queue.claim().orElseThrow(), 204)).isTrue();
+		assertThat(queue.succeed(queue.claim(Set.of()).orElseThrow(), 204)).isTrue();
 		assertThat(status()).isEqualTo("SUCCEEDED");
 		assertThat(attempts()).containsExactly("1:SUCCEEDED");
-		assertThat(queue.claim()).isEmpty();
+		assertThat(queue.claim(Set.of())).isEmpty();
 	}
 
 	@Test
 	void failureWaitsBeforeTheNextAttempt() {
 		insertDeliveries(1);
-		assertThat(queue.fail(queue.claim().orElseThrow(), 500, "HTTP 500", Duration.ofMinutes(1))).isTrue();
+		assertThat(queue.fail(queue.claim(Set.of()).orElseThrow(), 500, "HTTP 500", Duration.ofMinutes(1))).isTrue();
 		assertThat(status()).isEqualTo("PENDING");
-		assertThat(queue.claim()).isEmpty();
+		assertThat(queue.claim(Set.of())).isEmpty();
 
 		jdbc.sql("UPDATE delivery SET next_attempt_at = next_attempt_at - interval '61 seconds'").update();
-		assertThat(queue.claim().orElseThrow().attemptCount()).isEqualTo(2);
+		assertThat(queue.claim(Set.of()).orElseThrow().attemptCount()).isEqualTo(2);
 		assertThat(attempts()).containsExactly("1:FAILED", "2:IN_PROGRESS");
 	}
 
@@ -131,10 +150,10 @@ class DeliveryQueueTest {
 		insertDeliveries(1);
 		for (int i = 1; i <= 8; i++) {
 			assertThat(status()).isEqualTo("PENDING");
-			queue.fail(queue.claim().orElseThrow(), null, "timeout", Duration.ZERO);
+			queue.fail(queue.claim(Set.of()).orElseThrow(), null, "timeout", Duration.ZERO);
 		}
 		assertThat(status()).isEqualTo("DEAD");
-		assertThat(queue.claim()).isEmpty();
+		assertThat(queue.claim(Set.of())).isEmpty();
 		assertThat(attempts()).hasSize(8);
 	}
 
@@ -147,7 +166,7 @@ class DeliveryQueueTest {
 	@Test
 	void aRunningDeliveryIsNotRecovered() {
 		insertDeliveries(1);
-		queue.claim();
+		queue.claim(Set.of());
 		assertThat(queue.recoverExpired()).isZero();
 		assertThat(status()).isEqualTo("IN_PROGRESS");
 	}
@@ -155,10 +174,10 @@ class DeliveryQueueTest {
 	@Test
 	void aCrashedWorkersDeliveryIsRecoveredAndItsLateResultIsIgnored() {
 		insertDeliveries(1);
-		var crashed = queue.claim().orElseThrow();
+		var crashed = queue.claim(Set.of()).orElseThrow();
 		expireLease();
 		assertThat(queue.recoverExpired()).isEqualTo(1);
-		var recovered = queue.claim().orElseThrow();
+		var recovered = queue.claim(Set.of()).orElseThrow();
 		assertThat(recovered.id()).isEqualTo(crashed.id());
 
 		assertThat(queue.succeed(crashed, 200)).isFalse();
@@ -173,7 +192,7 @@ class DeliveryQueueTest {
 	void aCrashOnTheLastAttemptEndsInTheDeadLetterList() {
 		insertDeliveries(1);
 		jdbc.sql("UPDATE delivery SET attempt_count = 7").update();
-		queue.claim();
+		queue.claim(Set.of());
 		expireLease();
 		queue.recoverExpired();
 		assertThat(status()).isEqualTo("DEAD");

@@ -1,11 +1,16 @@
 package com.webhookrelay.delivery;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import jakarta.annotation.PreDestroy;
 
@@ -25,6 +30,9 @@ import com.webhookrelay.source.SourceSecrets;
 @ConditionalOnProperty(name = "relay.worker.enabled", matchIfMissing = true)
 class DeliveryWorker {
 
+	/** Stays well below the number of slots, so one hanging destination cannot take them all. */
+	static final int MAX_PER_DESTINATION = 3;
+
 	private static final Logger log = LoggerFactory.getLogger(DeliveryWorker.class);
 
 	private final DeliveryQueue queue;
@@ -36,6 +44,11 @@ class DeliveryWorker {
 	private final Duration retryBaseDelay;
 
 	private final Semaphore freeSlots = new Semaphore(WebhookSender.MAX_CONCURRENT);
+
+	/** Requests running now, by destination. Only the claiming thread adds to it. */
+	private final Map<UUID, Integer> running = new ConcurrentHashMap<>();
+
+	private final Semaphore finished = new Semaphore(0);
 
 	private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -49,14 +62,19 @@ class DeliveryWorker {
 		this.retryBaseDelay = retryBaseDelay;
 	}
 
-	/** Claims until nothing is due. A slot is reserved first, so a lease never runs while its delivery waits. */
+	/**
+	 * Claims until nothing is due. A slot is reserved first, so a lease never runs while its delivery waits. While a
+	 * destination is at its limit, more of its deliveries may be due, so we look again as soon as a request finishes.
+	 */
 	@Scheduled(fixedDelayString = "${relay.worker.poll-interval:1s}")
 	void deliverDue() throws InterruptedException {
 		while (!stopping) {
 			freeSlots.acquire();
+			finished.drainPermits();
+			Set<UUID> full = fullDestinations();
 			Optional<ClaimedDelivery> delivery = Optional.empty();
 			try {
-				delivery = queue.claim();
+				delivery = queue.claim(full);
 			}
 			finally {
 				if (delivery.isEmpty()) {
@@ -64,9 +82,14 @@ class DeliveryWorker {
 				}
 			}
 			if (delivery.isEmpty()) {
-				return;
+				if (full.isEmpty()) {
+					return;
+				}
+				finished.tryAcquire(1, TimeUnit.SECONDS);
+				continue;
 			}
 			ClaimedDelivery claimed = delivery.get();
+			running.merge(claimed.destinationId(), 1, Integer::sum);
 			threads.execute(() -> {
 				try {
 					deliver(claimed);
@@ -75,10 +98,20 @@ class DeliveryWorker {
 					log.error("Could not save the result of delivery {}; it will be sent again", claimed.id(), ex);
 				}
 				finally {
+					running.computeIfPresent(claimed.destinationId(), (id, count) -> (count > 1) ? count - 1 : null);
 					freeSlots.release();
+					finished.release();
 				}
 			});
 		}
+	}
+
+	private Set<UUID> fullDestinations() {
+		return running.entrySet()
+			.stream()
+			.filter((entry) -> entry.getValue() >= MAX_PER_DESTINATION)
+			.map(Map.Entry::getKey)
+			.collect(Collectors.toSet());
 	}
 
 	@Scheduled(fixedDelayString = "5s")

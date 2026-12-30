@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 
 import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -61,8 +62,8 @@ class DeliveryApiTest {
 	@Test
 	void eventDetailShowsEveryAttempt() {
 		insertEvents(1);
-		queue.fail(queue.claim().orElseThrow(), 500, "HTTP 500", Duration.ZERO);
-		queue.succeed(queue.claim().orElseThrow(), 200);
+		queue.fail(queue.claim(Set.of()).orElseThrow(), 500, "HTTP 500", Duration.ZERO);
+		queue.succeed(queue.claim(Set.of()).orElseThrow(), 200);
 
 		var response = get("/api/events/" + jdbc.sql("SELECT id FROM event").query(UUID.class).single());
 		assertThat(response).hasStatusOk();
@@ -106,7 +107,7 @@ class DeliveryApiTest {
 		UUID id = makeOneDead();
 		assertThat(replay(id)).hasStatus(202);
 
-		var delivery = queue.claim().orElseThrow();
+		var delivery = queue.claim(Set.of()).orElseThrow();
 		assertThat(delivery.id()).isEqualTo(id);
 		assertThat(delivery.run()).isEqualTo(2);
 		assertThat(delivery.attemptCount()).isEqualTo(1);
@@ -117,7 +118,7 @@ class DeliveryApiTest {
 	@Test
 	void aSucceededDeliveryCanBeReplayedButOnlyOncePerClick() {
 		insertEvents(1);
-		var delivery = queue.claim().orElseThrow();
+		var delivery = queue.claim(Set.of()).orElseThrow();
 		assertProblem(replay(delivery.id()), 409); // being sent right now
 		queue.succeed(delivery, 200);
 		assertThat(replay(delivery.id())).hasStatus(202);
@@ -138,13 +139,13 @@ class DeliveryApiTest {
 	}
 
 	private UUID makeOneDead() {
-		var delivery = queue.claim().orElseThrow();
+		var delivery = queue.claim(Set.of()).orElseThrow();
 		jdbc.sql("UPDATE delivery SET next_attempt_at = now() + interval '1 hour' WHERE id <> ?")
 			.param(delivery.id())
 			.update();
 		queue.fail(delivery, 503, "HTTP 503", Duration.ZERO);
 		for (int i = 2; i <= 8; i++) {
-			queue.fail(queue.claim().orElseThrow(), 503, "HTTP 503", Duration.ZERO);
+			queue.fail(queue.claim(Set.of()).orElseThrow(), 503, "HTTP 503", Duration.ZERO);
 		}
 		return delivery.id();
 	}
