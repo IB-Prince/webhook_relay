@@ -46,8 +46,10 @@ public class SecurityConfig {
 			.build();
 	}
 
+	/** In demo mode, visitors without a login can view everything and replay. All other changes still need the admin. */
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper json) {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, JsonMapper json,
+			@Value("${relay.demo:false}") boolean demo) {
 		AuthenticationEntryPoint unauthorized = unauthorized(json);
 		return http.csrf(AbstractHttpConfigurer::disable)
 			.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -55,18 +57,23 @@ public class SecurityConfig {
 			.exceptionHandling((errors) -> errors.authenticationEntryPoint(unauthorized)
 				.accessDeniedHandler((request, response, ex) -> writeProblem(response, json, HttpStatus.FORBIDDEN,
 						"Access is denied")))
-			.authorizeHttpRequests((requests) -> requests.dispatcherTypeMatchers(DispatcherType.ERROR)
-				.permitAll()
-				.requestMatchers("/actuator/health/**")
-				.permitAll()
-				.requestMatchers(HttpMethod.GET, "/", "/index.html", "/dashboard.js", "/dashboard.css")
-				.permitAll()
-				.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
-				.permitAll()
-				.requestMatchers("/api/**")
-				.authenticated()
-				.anyRequest()
-				.denyAll())
+			.authorizeHttpRequests((requests) -> {
+				requests.dispatcherTypeMatchers(DispatcherType.ERROR)
+					.permitAll()
+					.requestMatchers("/actuator/health/**")
+					.permitAll()
+					.requestMatchers(HttpMethod.GET, "/", "/index.html", "/dashboard.js", "/dashboard.css")
+					.permitAll()
+					.requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
+					.permitAll();
+				if (demo) {
+					requests.requestMatchers(HttpMethod.GET, "/api/**")
+						.permitAll()
+						.requestMatchers(HttpMethod.POST, "/api/deliveries/*/replay")
+						.permitAll();
+				}
+				requests.requestMatchers("/api/**").authenticated().anyRequest().denyAll();
+			})
 			.build();
 	}
 

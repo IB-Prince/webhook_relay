@@ -26,6 +26,7 @@ services:
       RELAY_ENCRYPTION_KEY: ${RELAY_ENCRYPTION_KEY:?add it to .env, see .env.example}
       RELAY_ALLOWED_PRIVATE_ADDRESSES: ${RELAY_ALLOWED_PRIVATE_ADDRESSES:-}
       RELAY_RETENTION_DAYS: ${RELAY_RETENTION_DAYS:-}
+      RELAY_DEMO: ${RELAY_DEMO:-false}
     stop_grace_period: 30s # lets running deliveries finish
     ports:
       # Local only: put a TLS proxy in front before exposing it.

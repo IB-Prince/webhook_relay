@@ -19,6 +19,7 @@ Fill in `.env`:
 | `RELAY_PORT` | Port on your computer, 8080 by default |
 | `RELAY_ALLOWED_PRIVATE_ADDRESSES` | Empty by default. Private networks that destinations may use, such as `172.30.0.0/16` |
 | `RELAY_RETENTION_DAYS` | Empty by default, which keeps every event. At least 7. See [Delete old events](#delete-old-events) |
+| `RELAY_DEMO` | `false` by default. `true` lets anyone view everything and replay deliveries without a login. Only for a public demo with sample data |
 
 Then start it:
 

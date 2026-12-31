@@ -7,7 +7,7 @@ const LABELS = {
 };
 const $ = (id) => document.getElementById(id);
 
-let authorization = null; // memory only, never saved in the browser
+let authorization = null; // memory only, never saved in the browser; stays null for demo visitors
 let tab = "events";
 let page = 0;
 let selected = null;
@@ -34,7 +34,7 @@ function say(text) {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { authorization } });
+  const response = await fetch(path, { ...options, headers: authorization ? { authorization } : {} });
   if (response.ok) return response.status === 202 ? null : response.json();
   const problem = await response.json().catch(() => ({}));
   const error = new Error(problem.detail ?? `The server answered ${response.status}`);
@@ -183,6 +183,13 @@ async function refresh() {
   timer = setTimeout(refresh, REFRESH_MS);
 }
 
+function openBoard() {
+  $("login").hidden = true;
+  $("board").hidden = $("tabs").hidden = false;
+  $("logout").hidden = !authorization;
+  refresh();
+}
+
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const bytes = new TextEncoder().encode(`${$("username").value}:${$("password").value}`);
@@ -196,9 +203,7 @@ $("login-form").addEventListener("submit", async (event) => {
   }
   $("password").value = "";
   say();
-  $("login").hidden = true;
-  for (const id of ["board", "tabs", "logout"]) $(id).hidden = false;
-  refresh();
+  openBoard();
 });
 $("tabs").addEventListener("click", (event) => {
   if (!event.target.dataset.tab) return;
@@ -211,3 +216,10 @@ $("tabs").addEventListener("click", (event) => {
 $("logout").addEventListener("click", () => logOut());
 $("newer").addEventListener("click", () => { page--; refresh(); });
 $("older").addEventListener("click", () => { page++; refresh(); });
+
+// Only a relay in demo mode answers this without a login.
+api("/api/events?size=1").then(() => {
+  if (authorization) return; // someone logged in while we were asking
+  say("This is a public demo. Open Dead letters, choose one and press Replay.");
+  openBoard();
+}, () => {});

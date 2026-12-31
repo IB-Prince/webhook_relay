@@ -42,6 +42,12 @@ class SecurityTest {
 	}
 
 	@Test
+	void viewingAndReplayNeedALoginUnlessDemoModeIsOn() {
+		assertThat(mvc.get().uri("/api/events")).hasStatus(401);
+		assertThat(mvc.post().uri("/api/deliveries/00000000-0000-0000-0000-000000000001/replay")).hasStatus(401);
+	}
+
+	@Test
 	void wrongPasswordIsRejected() {
 		assertThat(mvc.get().uri("/api/anything").with(httpBasic("admin", "wrong"))).hasStatus(401)
 			.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
