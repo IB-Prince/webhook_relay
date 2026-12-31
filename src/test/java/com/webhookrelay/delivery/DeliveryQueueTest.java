@@ -167,7 +167,7 @@ class DeliveryQueueTest {
 	void aRunningDeliveryIsNotRecovered() {
 		insertDeliveries(1);
 		queue.claim(Set.of());
-		assertThat(queue.recoverExpired()).isZero();
+		assertThat(queue.recoverExpired()).isEmpty();
 		assertThat(status()).isEqualTo("IN_PROGRESS");
 	}
 
@@ -176,7 +176,7 @@ class DeliveryQueueTest {
 		insertDeliveries(1);
 		var crashed = queue.claim(Set.of()).orElseThrow();
 		expireLease();
-		assertThat(queue.recoverExpired()).isEqualTo(1);
+		assertThat(queue.recoverExpired()).hasSize(1);
 		var recovered = queue.claim(Set.of()).orElseThrow();
 		assertThat(recovered.id()).isEqualTo(crashed.id());
 

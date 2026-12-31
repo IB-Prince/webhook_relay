@@ -88,6 +88,35 @@ class DeliveryApiTest {
 		assertThat(response).bodyJson().extractingPath("$.items[0].lastError").isEqualTo("HTTP 503");
 	}
 
+	@Test
+	void statsCountDeadAndWaitingDeliveries() {
+		assertStats(0, 0, 0);
+		insertEvents(3);
+		makeOneDead(); // the other two are not due for an hour
+		assertStats(1, 2, 0);
+	}
+
+	@Test
+	void statsShowHowLongTheOldestDueDeliveryHasWaitedUnlessItsDestinationIsDisabled() {
+		insertEvents(2);
+		jdbc.sql("UPDATE delivery SET next_attempt_at = now() - interval '1 hour'").update();
+		assertThat(get("/api/stats")).bodyJson()
+			.extractingPath("$.oldestOverdueSeconds")
+			.asNumber()
+			.satisfies((seconds) -> assertThat(seconds.longValue()).isBetween(3600L, 3630L));
+
+		jdbc.sql("UPDATE destination SET enabled = false").update();
+		assertStats(0, 2, 0);
+	}
+
+	private void assertStats(int dead, int waiting, int oldestOverdueSeconds) {
+		var response = get("/api/stats");
+		assertThat(response).hasStatusOk();
+		assertThat(response).bodyJson().extractingPath("$.dead").isEqualTo(dead);
+		assertThat(response).bodyJson().extractingPath("$.waiting").isEqualTo(waiting);
+		assertThat(response).bodyJson().extractingPath("$.oldestOverdueSeconds").isEqualTo(oldestOverdueSeconds);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "/api/events?size=0", "/api/events?size=101", "/api/events?page=-1",
 			"/api/deliveries?status=LOST", "/api/events/not-an-id" })
@@ -129,6 +158,7 @@ class DeliveryApiTest {
 	void viewingAndReplayNeedAdminCredentials() {
 		assertThat(mvc.get().uri("/api/events")).hasStatus(401);
 		assertThat(mvc.get().uri("/api/deliveries")).hasStatus(401);
+		assertThat(mvc.get().uri("/api/stats")).hasStatus(401);
 		assertThat(mvc.post().uri("/api/deliveries/" + UUID.randomUUID() + "/replay")).hasStatus(401);
 	}
 

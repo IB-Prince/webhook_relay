@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -22,9 +23,12 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.http.client.InetAddressFilter;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -34,7 +38,10 @@ import com.webhookrelay.source.SourceSecrets;
 /** Drives a worker by hand, on real PostgreSQL. The scheduled one is turned off. */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
+@ExtendWith(OutputCaptureExtension.class)
 class DeliveryWorkerTest {
+
+	private static final String DEAD_LETTER = "Delivery is now a dead letter";
 
 	@Autowired
 	DeliveryQueue queue;
@@ -78,6 +85,10 @@ class DeliveryWorkerTest {
 			sleep(50);
 			atOnce.decrementAndGet();
 			exchange.sendResponseHeaders(200, -1);
+			exchange.close();
+		});
+		destination.createContext("/broken", (exchange) -> {
+			exchange.sendResponseHeaders(500, -1);
 			exchange.close();
 		});
 		destination.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -151,6 +162,35 @@ class DeliveryWorkerTest {
 		// Three per one-second poll would take about 10 seconds.
 		Awaitility.await().atMost(Duration.ofSeconds(4)).untilAsserted(() -> assertThat(statuses()).containsOnly("SUCCEEDED"));
 		assertThat(mostAtOnce).hasValue(3);
+	}
+
+	@Test
+	void onlyTheLastFailedAttemptIsLoggedAsADeadLetter(CapturedOutput output) throws Exception {
+		insertDeliveries("/broken", 1);
+		jdbc.sql("UPDATE delivery SET attempt_count = 6").update();
+		worker.deliverDue();
+		Awaitility.await().untilAsserted(() -> assertThat(statuses()).containsExactly("PENDING"));
+		assertThat(output).doesNotContain(DEAD_LETTER);
+
+		jdbc.sql("UPDATE delivery SET next_attempt_at = now()").update();
+		worker.deliverDue();
+		Awaitility.await().untilAsserted(() -> assertThat(output).contains(DEAD_LETTER, deliveryId(), "evt_1"));
+		assertThat(statuses()).containsExactly("DEAD");
+	}
+
+	@Test
+	void aCrashOnTheLastAttemptIsLoggedAsADeadLetter(CapturedOutput output) {
+		insertDeliveries(1);
+		jdbc.sql("UPDATE delivery SET attempt_count = 7").update();
+		queue.claim(Set.of()).orElseThrow();
+		jdbc.sql("UPDATE delivery SET lease_until = now() - interval '1 second'").update();
+		worker.recoverAbandoned();
+		assertThat(statuses()).containsExactly("DEAD");
+		assertThat(output).contains(DEAD_LETTER, deliveryId(), "evt_1");
+	}
+
+	private String deliveryId() {
+		return jdbc.sql("SELECT id FROM delivery").query(String.class).single();
 	}
 
 	private void startInBackground() {

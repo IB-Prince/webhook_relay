@@ -112,6 +112,21 @@ Deliveries already waiting are signed with the destination's new secret.
 Destinations added before they had their own secret still use a copy of their source's. Replace the source's secret once
 to separate them; the receivers do not have to change anything.
 
+## Watch for problems
+
+```bash
+curl -u admin http://localhost:8080/api/stats
+```
+
+| Field | Meaning |
+|---|---|
+| `dead` | Deliveries that failed eight times and need a replay. The dashboard shows this number too |
+| `waiting` | Deliveries waiting for an attempt, including those of disabled destinations |
+| `oldestOverdueSeconds` | How long the oldest due delivery has waited, ignoring disabled destinations. It should stay near 0 |
+
+Each new dead letter is also logged as a warning. The health endpoint stays `UP`, because one broken receiver does not
+mean the relay is broken. The relay does not send alerts itself.
+
 ## How it works
 
 1. **Receive.** The signature and a timestamp no more than 5 minutes off are checked. The event and one delivery per

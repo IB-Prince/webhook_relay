@@ -21,6 +21,7 @@ import com.webhookrelay.delivery.DeliveryViews.DeliverySummary;
 import com.webhookrelay.delivery.DeliveryViews.EventDetail;
 import com.webhookrelay.delivery.DeliveryViews.EventSummary;
 import com.webhookrelay.delivery.DeliveryViews.Page;
+import com.webhookrelay.delivery.DeliveryViews.Stats;
 import com.webhookrelay.delivery.DeliveryViews.Status;
 
 @RestController
@@ -35,6 +36,14 @@ class DeliveryController {
 	DeliveryController(DeliveryViews views, DeliveryQueue queue) {
 		this.views = views;
 		this.queue = queue;
+	}
+
+	@GetMapping("/stats")
+	@Operation(summary = "Show whether deliveries are failing or piling up",
+			description = "dead: dead letters. waiting: deliveries waiting for an attempt. oldestOverdueSeconds: how long the "
+					+ "oldest one has been due, ignoring disabled destinations.")
+	Stats stats() {
+		return views.stats();
 	}
 
 	@GetMapping("/events")

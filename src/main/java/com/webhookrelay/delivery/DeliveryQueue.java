@@ -1,6 +1,7 @@
 package com.webhookrelay.delivery;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -19,6 +20,10 @@ class DeliveryQueue {
 
 	/** Must stay well above the time limit for sending, or a slow delivery would be mistaken for a crashed one. */
 	static final Duration LEASE = Duration.ofSeconds(60);
+
+	/** @param dead true if that was the last attempt */
+	record Recovered(UUID id, String externalId, boolean dead) {
+	}
 
 	private final JdbcClient jdbc;
 
@@ -132,7 +137,7 @@ class DeliveryQueue {
 	 * Releases deliveries whose worker disappeared. We cannot know whether the destination received them, so they are
 	 * sent again: delivery is at least once.
 	 */
-	int recoverExpired() {
+	List<Recovered> recoverExpired() {
 		return jdbc.sql("""
 				WITH expired AS (
 				    SELECT id FROM delivery
@@ -143,13 +148,15 @@ class DeliveryQueue {
 				    SET status = CASE WHEN attempt_count >= :max THEN 'DEAD' ELSE 'PENDING' END,
 				        lease_token = NULL, lease_until = NULL, next_attempt_at = now()
 				    FROM expired WHERE d.id = expired.id
-				    RETURNING d.id, d.run, d.attempt_count
+				    RETURNING d.id, d.run, d.attempt_count, d.event_id, d.status
+				), attempt AS (
+				    UPDATE delivery_attempt a
+				    SET outcome = 'ABANDONED', finished_at = now(), error = 'The worker stopped before saving a result'
+				    FROM released r
+				    WHERE a.delivery_id = r.id AND a.run = r.run AND a.attempt_no = r.attempt_count
 				)
-				UPDATE delivery_attempt a
-				SET outcome = 'ABANDONED', finished_at = now(), error = 'The worker stopped before saving a result'
-				FROM released r
-				WHERE a.delivery_id = r.id AND a.run = r.run AND a.attempt_no = r.attempt_count
-				""").param("max", MAX_ATTEMPTS).update();
+				SELECT r.id, e.external_id, r.status = 'DEAD' AS dead FROM released r JOIN event e ON e.id = r.event_id
+				""").param("max", MAX_ATTEMPTS).query(Recovered.class).list();
 	}
 
 }

@@ -49,11 +49,16 @@ function logOut(reason) {
   page = 0;
   shown = {};
   $("list").replaceChildren();
+  showDeadCount(0);
   $("detail").replaceChildren();
   for (const id of ["board", "tabs", "logout"]) $(id).hidden = true;
   $("login").hidden = false;
   say(reason);
   $("password").focus();
+}
+
+function showDeadCount(count) {
+  $("dead-tab").textContent = count ? `Dead letters (${count})` : "Dead letters";
 }
 
 /** Redraws only when the data changed, and puts keyboard focus back where it was. */
@@ -149,11 +154,13 @@ async function refresh() {
   const stale = () => wanted.tab !== tab || wanted.page !== page || wanted.selected !== selected
     || wanted.authorization !== authorization;
   try {
-    const [list, event] = await Promise.all([
+    const [stats, list, event] = await Promise.all([
+      api("/api/stats"),
       api(tab === "events" ? `/api/events?page=${page}` : `/api/deliveries?status=DEAD&page=${page}`),
       selected ? api(`/api/events/${selected}`) : null,
     ]);
     if (stale()) return; // the user has moved on, and that click started its own refresh
+    showDeadCount(stats.dead);
     draw("list", { tab, selected, list }, () => list.items.length
       ? list.items.map(tab === "events" ? eventRow : deadRow)
       : [el("p", { class: "empty" }, tab === "events"

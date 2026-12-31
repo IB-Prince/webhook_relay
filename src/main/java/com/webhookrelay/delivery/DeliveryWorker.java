@@ -116,10 +116,13 @@ class DeliveryWorker {
 
 	@Scheduled(fixedDelayString = "5s")
 	void recoverAbandoned() {
-		int recovered = queue.recoverExpired();
-		if (recovered > 0) {
-			log.warn("Recovered {} deliveries from a worker that stopped", recovered);
+		var recovered = queue.recoverExpired();
+		if (!recovered.isEmpty()) {
+			log.warn("Recovered {} deliveries from a worker that stopped", recovered.size());
 		}
+		recovered.stream()
+			.filter(DeliveryQueue.Recovered::dead)
+			.forEach((delivery) -> logDeadLetter(delivery.id(), delivery.externalId()));
 	}
 
 	private void deliver(ClaimedDelivery delivery) {
@@ -144,6 +147,16 @@ class DeliveryWorker {
 			.addKeyValue("httpStatus", result.httpStatus())
 			.addKeyValue("error", result.error())
 			.log(saved ? "Delivery attempt finished" : "Late result ignored: the lease was lost");
+		if (saved && result.error() != null && delivery.attemptCount() >= DeliveryQueue.MAX_ATTEMPTS) {
+			logDeadLetter(delivery.id(), delivery.externalId());
+		}
+	}
+
+	private static void logDeadLetter(UUID deliveryId, String webhookId) {
+		log.atWarn()
+			.addKeyValue("deliveryId", deliveryId)
+			.addKeyValue("webhookId", webhookId)
+			.log("Delivery is now a dead letter: it will not be sent again unless it is replayed");
 	}
 
 	/** Lets running requests finish. Anything cut off is recovered when its lease expires. */

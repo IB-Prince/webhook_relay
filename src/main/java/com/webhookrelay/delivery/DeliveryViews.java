@@ -30,6 +30,10 @@ class DeliveryViews {
 
 	}
 
+	/** @param oldestOverdueSeconds 0 if nothing is overdue. Disabled destinations do not count: they wait on purpose. */
+	record Stats(long dead, long waiting, long oldestOverdueSeconds) {
+	}
+
 	record EventSummary(UUID id, String externalId, String source, Instant receivedAt, int pending, int inProgress,
 			int succeeded, int dead) {
 	}
@@ -66,6 +70,18 @@ class DeliveryViews {
 
 	DeliveryViews(JdbcClient jdbc) {
 		this.jdbc = jdbc;
+	}
+
+	Stats stats() {
+		return jdbc.sql("""
+				SELECT (SELECT count(*) FROM delivery WHERE status = 'DEAD') AS dead,
+				       (SELECT count(*) FROM delivery WHERE status = 'PENDING') AS waiting,
+				       (SELECT coalesce(floor(greatest(0, extract(epoch FROM now() - min(oldest.due_at)))), 0)::bigint
+				        FROM destination dest
+				        CROSS JOIN LATERAL (SELECT min(next_attempt_at) AS due_at FROM delivery
+				                            WHERE destination_id = dest.id AND status = 'PENDING') oldest
+				        WHERE dest.enabled) AS oldest_overdue_seconds
+				""").query(Stats.class).single();
 	}
 
 	Page<EventSummary> events(int page, int size) {
