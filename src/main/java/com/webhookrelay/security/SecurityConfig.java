@@ -99,7 +99,7 @@ public class SecurityConfig {
 				"Valid admin credentials are required");
 	}
 
-	private static void writeProblem(HttpServletResponse response, JsonMapper json, HttpStatus status, String detail)
+	static void writeProblem(HttpServletResponse response, JsonMapper json, HttpStatus status, String detail)
 			throws IOException {
 		response.setStatus(status.value());
 		response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);

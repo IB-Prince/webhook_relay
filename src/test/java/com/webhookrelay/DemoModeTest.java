@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 /** What a visitor without a login can do when RELAY_DEMO is true. SecurityTest covers the normal mode. */
 @SpringBootTest(properties = "relay.demo=true")
@@ -48,6 +49,19 @@ class DemoModeTest {
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"name\":\"x\",\"url\":\"https://example.com\",\"enabled\":false}")).hasStatus(401)
 			.hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	/** Runs before the login check, so guessing passwords cannot use up the processor. */
+	@Test
+	void wrongPasswordsAreLimited() {
+		for (int i = 0; i < 10; i++) {
+			assertThat(guessPassword()).hasStatus(401);
+		}
+		assertThat(guessPassword()).hasStatus(429).hasContentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
+	}
+
+	private MvcTestResult guessPassword() {
+		return mvc.get().uri("/api/events").header("X-Real-IP", "203.0.113.9").with(httpBasic("admin", "wrong")).exchange();
 	}
 
 	@Test
