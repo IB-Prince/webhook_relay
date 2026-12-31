@@ -33,6 +33,9 @@ class DeliveryWorker {
 	/** Stays well below the number of slots, so one hanging destination cannot take them all. */
 	static final int MAX_PER_DESTINATION = 3;
 
+	/** Eight attempts take hours. In a public demo they take about a minute, so visitors see a dead letter. */
+	static final String RETRY_BASE_DELAY = "${relay.retry-base-delay:#{${relay.demo:false} ? '10ms' : '30s'}}";
+
 	private static final Logger log = LoggerFactory.getLogger(DeliveryWorker.class);
 
 	private final DeliveryQueue queue;
@@ -55,7 +58,7 @@ class DeliveryWorker {
 	private volatile boolean stopping;
 
 	DeliveryWorker(DeliveryQueue queue, WebhookSender sender, SourceSecrets secrets,
-			@Value("${relay.retry-base-delay:30s}") Duration retryBaseDelay) {
+			@Value(RETRY_BASE_DELAY) Duration retryBaseDelay) {
 		this.queue = queue;
 		this.sender = sender;
 		this.secrets = secrets;

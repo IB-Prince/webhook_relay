@@ -15,7 +15,7 @@ import com.webhookrelay.settings.InvalidSettingException;
 
 /** Encrypts signing secrets with AES-256-GCM. They cannot be hashed, because HMAC needs the original bytes. */
 @Component
-class SecretCipher {
+public class SecretCipher {
 
 	private final BytesEncryptor encryptor;
 
@@ -28,7 +28,7 @@ class SecretCipher {
 				KeyGenerators.secureRandom(16), CipherAlgorithm.GCM);
 	}
 
-	byte[] encrypt(byte[] secret) {
+	public byte[] encrypt(byte[] secret) {
 		return encryptor.encrypt(secret);
 	}
 

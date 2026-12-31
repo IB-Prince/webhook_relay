@@ -31,7 +31,8 @@ public final class WebhookSignature {
 	}
 
 	/** @param signatures one or more signatures separated by spaces, so a sender can change its secret gradually */
-	static boolean isValid(byte[] key, String id, String timestamp, String signatures, byte[] body, Instant now) {
+	public static boolean isValid(byte[] key, String id, String timestamp, String signatures, byte[] body,
+			Instant now) {
 		if (!timestamp.matches("[0-9]{1,12}")) {
 			return false;
 		}

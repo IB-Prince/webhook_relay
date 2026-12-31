@@ -10,9 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
-class EventStore {
+public class EventStore {
 
-	record Stored(UUID eventId, boolean duplicate) {
+	public record Stored(UUID eventId, boolean duplicate) {
 	}
 
 	private record Existing(UUID id, boolean sameBody) {
