@@ -1,192 +1,149 @@
 # Webhook Relay
 
-Receives signed webhooks, stores them in PostgreSQL and delivers them to other URLs, with retries. If a destination is
-down, the event waits and is sent again instead of being lost.
+Webhook Relay receives signed webhooks, stores them in PostgreSQL and delivers them to other services, retrying when a
+service is down.
 
-Built with Java 21, Spring Boot 4.2 and PostgreSQL 18. PostgreSQL is also the queue, so there is no message broker.
+**[Live demo]([add live demo link])** · [![CI](https://github.com/IB-Prince/webhook_relay/actions/workflows/ci.yml/badge.svg)](https://github.com/IB-Prince/webhook_relay/actions/workflows/ci.yml)
 
-## Try the demo
+![Dashboard showing an event that failed eight times with HTTP 503 and was delivered after a replay](docs/dashboard.png)
 
-You need Docker with Compose, and a Unix-style shell.
+*From the demo: a receiver fails eight times, someone presses Replay, and the event is delivered.*
 
-```bash
-sh demo/run.sh
+## The problem it solves
+
+Services tell each other about events, such as a new order, by sending an HTTP request called a webhook. If the receiver
+is down at that moment, the event can be lost without anyone noticing.
+
+The relay stands in between:
+
+- **It saves first.** The sender gets a 202 only after the event is stored.
+- **It retries.** Up to eight attempts, with growing waits of up to 6 hours.
+- **It shows failures.** What still fails is kept as a "dead letter", which you can replay from the dashboard.
+- **It checks both ends.** Incoming events must be signed. Outgoing ones are signed with a separate secret for each
+  destination, and requests to private network addresses are blocked by default.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    sender[Sender] -->|signed event| ingest
+    admin[Admin] -->|list, replay| api
+    subgraph app [One Spring Boot application]
+        ingest[Receive and check signature]
+        api[Dashboard and API]
+        worker[Delivery worker]
+    end
+    ingest -->|event and deliveries in one transaction| db[(PostgreSQL)]
+    api --> db
+    worker <-->|claim with a lease, save result| db
+    worker -->|signed event, with retries| destination[Destinations]
 ```
 
-This starts a separate copy with throwaway passwords, prints a dashboard login and sends five requests: a normal event, a
-duplicate, a changed one that is rejected, one whose receiver recovers, and one that ends as a dead letter for you to
-replay. Ctrl+C removes everything. If port 8095 is taken, use `DEMO_PORT=9000 sh demo/run.sh`.
+Java 21, Spring Boot 4.2 and PostgreSQL 18. PostgreSQL is also the queue, so there is no message broker to run.
 
-## Delivery is at least once
+## The hardest decision: no database lock while sending
 
-**A destination can receive the same event more than once.** If the relay stops after a destination accepts an event but
-before the result is saved, it cannot know the event arrived, so it sends it again. Slow answers and manual replays can
-also cause repeats.
+Several workers share one queue, so each delivery must go to only one of them. The simple way is to lock its row until
+the request finishes, but then a slow receiver keeps a database transaction and connection open for up to 15 seconds.
 
-Every receiver should therefore:
+Instead, a worker claims a delivery in one short statement and sends it with no lock held:
 
-1. Check `webhook-signature` and `webhook-timestamp`.
-2. Ignore a `webhook-id` it has already handled. The ID stays the same for every retry and replay.
-3. Answer with a 2xx status within 15 seconds.
+1. **Claim.** `FOR UPDATE SKIP LOCKED` finds a due row that no other worker is taking. The row gets a 60-second lease and
+   a random token.
+2. **Send.** The request has 15 seconds in total, well inside the lease.
+3. **Finish.** The result is saved only if the token still matches, so a late worker cannot overwrite a newer result.
 
-[`demo/Demo.java`](demo/Demo.java) contains a small receiver that does this. Events can also arrive out of order.
+**The trade-off:** if a worker crashes, its delivery waits until the lease runs out. The relay cannot know whether the
+receiver already got it, so it sends it again. Delivery is therefore *at least once*: receivers must ignore a
+`webhook-id` they have already handled.
+
+## How the concurrency test proves it
+
+[`eightWorkersNeverClaimTheSameDelivery`](src/test/java/com/webhookrelay/delivery/DeliveryQueueTest.java) starts eight
+threads together on 400 deliveries in a real PostgreSQL. It passes only if there are exactly 400 claims and no delivery
+appears twice.
+
+We checked that the test can fail. With `FOR UPDATE SKIP LOCKED` removed from the claim, one run made **1,349 claims for
+400 deliveries**, and the test failed.
+
+Tests in the same class check that a worker skips a locked row instead of waiting, and that a late result from a crashed
+worker is ignored. To run them, with Java 21 and Docker:
+
+```bash
+sh mvnw test -Dtest=DeliveryQueueTest
+```
+
+A test like this shows that the lock works under real contention. It is not a mathematical proof.
 
 ## Run it
 
-```bash
-cp .env.example .env
-```
-
-Fill in `.env`:
-
-| Setting | Value |
-|---|---|
-| `POSTGRES_PASSWORD` | Choose it before the first start; PostgreSQL keeps the first one |
-| `RELAY_ADMIN_USERNAME` | `admin` unless you change it |
-| `RELAY_ADMIN_PASSWORD` | At least 12 characters |
-| `RELAY_ENCRYPTION_KEY` | Output of `openssl rand -hex 32`. Back it up: without it, stored signing secrets cannot be read |
-| `RELAY_PORT` | Port on your computer, 8080 by default |
-| `RELAY_ALLOWED_PRIVATE_ADDRESSES` | Empty by default. Private networks that destinations may use, such as `172.30.0.0/16` |
-| `RELAY_RETENTION_DAYS` | Empty by default, which keeps every event. At least 7. See [Delete old events](#delete-old-events) |
-
-Then start it:
+You need Git, Docker with Compose, and a Unix-style shell.
 
 ```bash
-docker compose up --build
+git clone https://github.com/IB-Prince/webhook_relay.git && cd webhook_relay && sh demo/run.sh
 ```
 
-- Dashboard: `http://localhost:8080`
-- API documentation: `http://localhost:8080/swagger-ui.html`
-- Health: `http://localhost:8080/actuator/health`
+This starts a throwaway copy, prints a dashboard login and sends example events, including one that ends as a dead letter
+for you to replay. Ctrl+C removes the containers and their data. If port 8095 is taken, put `DEMO_PORT=9000` before `sh`.
 
-The port is open only to your own computer. Put a proxy with HTTPS in front before exposing it.
+To run it with your own data and settings, see the [guide](docs/guide.md#run-it).
 
-### Put it on the internet
+## API examples
 
-[`deploy/nginx.conf`](deploy/nginx.conf) is an example for nginx installed on the same computer. It adds HTTPS and limits
-requests that carry a login to 1 per second per address, with bursts of 20; the rest get a 429. Events are not limited.
-
-An attacker with many addresses gets that limit for each one, so use a long random admin password, such as the output of
-`openssl rand -base64 24`.
-
-## Send an event
-
-Create a source and give it a destination. Each has its own signing secret, shown only in that response: the source's is
-for whoever sends events to the relay, the destination's is for the receiver.
+These work in a second terminal while the demo runs. Paste the password it printed:
 
 ```bash
-curl -u admin -H 'content-type: application/json' -d '{"name":"shop"}' \
-  http://localhost:8080/api/sources
-
-curl -u admin -H 'content-type: application/json' -d '{"url":"https://example.com/hook"}' \
-  http://localhost:8080/api/sources/SOURCE_ID/destinations
+RELAY=http://localhost:8095
+LOGIN='admin:PASSWORD'
 ```
 
-Then sign with the source's secret and send. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com/): HMAC-SHA256 over
-`id.timestamp.body`, using the bytes after `whsec_` as the key.
+**Create a source**, which is a sender of events. The signing secret is shown only once.
+
+```bash
+curl -u "$LOGIN" -H 'content-type: application/json' -d '{"name":"shop"}' $RELAY/api/sources
+```
+
+```json
+{"id":"54fa8b85-3ec6-4788-a50e-bcd082884552","name":"shop","signingSecret":"whsec_...","createdAt":"2026-12-31T05:39:41.902781399Z"}
+```
+
+**Add a destination**, using the `id` and `signingSecret` from that response:
 
 ```bash
 SOURCE_ID='...'
 SECRET='whsec_...'
+curl -u "$LOGIN" -H 'content-type: application/json' -d '{"url":"https://example.com/hook"}' \
+  $RELAY/api/sources/$SOURCE_ID/destinations
+```
+
+**Sign and send an event:**
+
+```bash
 ID=order_1; TIME=$(date +%s); BODY='{"order":42}'
 KEY=$(printf %s "${SECRET#whsec_}" | base64 -d | od -An -v -tx1 | tr -d ' \n')
 SIGNATURE=$(printf %s "$ID.$TIME.$BODY" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$KEY" -binary | base64)
 
 curl -H 'content-type: application/json' -H "webhook-id: $ID" -H "webhook-timestamp: $TIME" \
-  -H "webhook-signature: v1,$SIGNATURE" -d "$BODY" "http://localhost:8080/ingest/$SOURCE_ID"
+  -H "webhook-signature: v1,$SIGNATURE" -d "$BODY" $RELAY/ingest/$SOURCE_ID
 ```
 
-The relay signs what it sends in the same way, with the destination's secret and a new timestamp. A receiver therefore
-cannot send fake events to the relay.
+```json
+{"eventId":"90c79df8-7a4b-4f55-ab29-c388ca372a68","duplicate":false}
+```
 
-The body is passed on byte for byte, with its `Content-Type` and `Content-Encoding`. Other headers are not passed on.
+Sending the same event again returns the same `eventId` with `"duplicate":true`, and it is not queued a second time.
 
-## Stop a destination or replace a secret
+**List dead letters, then replay one** by its `id`:
 
 ```bash
-curl -u admin -X PATCH -H 'content-type: application/json' -d '{"enabled":false}' \
-  http://localhost:8080/api/sources/SOURCE_ID/destinations/DESTINATION_ID
+curl -u "$LOGIN" "$RELAY/api/deliveries?status=DEAD"
 
-curl -u admin -X POST http://localhost:8080/api/sources/SOURCE_ID/secret
-
-curl -u admin -X POST http://localhost:8080/api/sources/SOURCE_ID/destinations/DESTINATION_ID/secret
+DELIVERY_ID='...'
+curl -u "$LOGIN" -X POST $RELAY/api/deliveries/$DELIVERY_ID/replay
 ```
 
-Disabling a destination pauses the deliveries already waiting for it, and `{"enabled":true}` resumes them. A request that
-is already being sent will finish. Events that arrive while it is disabled are not sent to it, even later.
-
-A new secret is shown once and replaces the old one immediately, so update the sender or the receiver at the same time.
-Deliveries already waiting are signed with the destination's new secret.
-
-Destinations added before they had their own secret still use a copy of their source's. Replace the source's secret once
-to separate them; the receivers do not have to change anything.
-
-## Watch for problems
-
-```bash
-curl -u admin http://localhost:8080/api/stats
-```
-
-| Field | Meaning |
-|---|---|
-| `dead` | Deliveries that failed eight times and need a replay. The dashboard shows this number too |
-| `waiting` | Deliveries waiting for an attempt, including those of disabled destinations |
-| `oldestOverdueSeconds` | How long the oldest due delivery has waited, ignoring disabled destinations. It should stay near 0 |
-
-Each new dead letter is also logged as a warning. The health endpoint stays `UP`, because one broken receiver does not
-mean the relay is broken. The relay does not send alerts itself.
-
-## Delete old events
-
-Set `RELAY_RETENTION_DAYS=30` to delete events received more than 30 days ago, together with their attempts. The relay
-checks at startup and then every hour. Deleted events cannot be recovered or replayed.
-
-An event is deleted only if all its deliveries succeeded or it had no destination. Events with a waiting or dead delivery
-stay until it has been delivered, however old they are.
-
-After that the relay no longer knows the event's ID, so if the sender sends it again, it is delivered again.
-
-## How it works
-
-1. **Receive.** The signature and a timestamp no more than 5 minutes off are checked. The event and one delivery per
-   destination are saved in one transaction, and only then is 202 returned. A unique constraint on source and event ID
-   makes duplicates harmless. Reusing an ID with a different body returns 409, because the new body is not stored.
-2. **Claim.** A worker takes a due delivery with `FOR UPDATE SKIP LOCKED`, so workers never wait for each other or take
-   the same row. It marks the row with a 60-second lease and a random token, then commits.
-3. **Send.** The request is sent with no database lock held, and has 15 seconds in total. Redirects are not followed.
-4. **Finish.** The result is saved only if the token still matches. Any 2xx is a success; everything else is retried.
-5. **Recover.** If a worker disappears, its lease runs out and the delivery goes back in the queue.
-
-If the relay itself cannot prepare a request, for example because the encryption key is wrong, the attempt is not counted.
-The delivery waits and is tried again until the fault is fixed, with an error in the log each time.
-
-| After failed attempt | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|---|---|---|---|---|---|---|---|---|
-| Longest wait | 30 s | 2 min | 8 min | 32 min | 2 h 8 min | 6 h | 6 h | dead letter |
-
-Each wait is randomly shortened by up to half, so retries do not all arrive together. A replay starts a new run of eight
-attempts and keeps the old ones.
-
-**Private addresses.** Destinations that resolve to private, local or other special addresses are rejected when they are
-added, and checked again on every connection, because DNS can change in between.
-
-**Secrets.** Signing secrets are encrypted with AES-256-GCM. They cannot be hashed, because signing needs the original.
-
-## What has been tested
-
-```bash
-./mvnw verify
-```
-
-The tests need Docker, because they run against real PostgreSQL. Among other things they check that:
-
-- the same event sent 50 times at once is stored once;
-- eight workers claim 400 deliveries without any overlap;
-- a destination that fails twice and then recovers receives the event;
-- a bad signature, an old timestamp and a private address are rejected.
-
-We also killed the running container in the middle of a request. The delivery was recovered 64 seconds after it started
-and succeeded on the second attempt; the destination received it twice, as described above. Speed has not been measured.
+The full API is documented at `/swagger-ui.html` on the running relay. Signatures follow
+[Standard Webhooks](https://www.standardwebhooks.com/).
 
 ## Known limits
 
@@ -197,5 +154,8 @@ and succeeded on the second attempt; the destination received it twice, as descr
 - **Storage grows** unless you set `RELAY_RETENTION_DAYS`, and dead letters are never deleted automatically.
 - **Destinations can be disabled but not edited or removed**, and new ones receive only later events.
 - **One admin account.** The relay itself does not limit how often someone can try a password; the
-  [example proxy](#put-it-on-the-internet) does.
+  [example proxy](docs/guide.md#put-it-on-the-internet) does.
 - **Signature format.** Services with their own format, such as GitHub and Stripe, cannot send to the relay directly.
+- **Speed has not been measured**, so there are no throughput figures here.
+
+[MIT License](LICENSE)
