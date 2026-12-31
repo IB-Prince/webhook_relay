@@ -3,7 +3,9 @@
 Webhook Relay receives signed webhooks, stores them in PostgreSQL and delivers them to other services, retrying when a
 service is down.
 
-**[Live demo]([add live demo link])** · [![CI](https://github.com/IB-Prince/webhook_relay/actions/workflows/ci.yml/badge.svg)](https://github.com/IB-Prince/webhook_relay/actions/workflows/ci.yml)
+**[Live demo](https://webhookrelay-production-236c1b4c.up.railway.app)** · [![CI](https://github.com/IB-Prince/webhook_relay/actions/workflows/ci.yml/badge.svg)](https://github.com/IB-Prince/webhook_relay/actions/workflows/ci.yml)
+
+The demo needs no login and holds sample data only, which is reset every day. Open *Dead letters* and press *Replay*.
 
 ![Dashboard showing an event that failed eight times with HTTP 503 and was delivered after a replay](docs/dashboard.png)
 
