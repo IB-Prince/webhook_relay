@@ -61,6 +61,14 @@ docker compose up --build
 
 The port is open only to your own computer. Put a proxy with HTTPS in front before exposing it.
 
+### Put it on the internet
+
+[`deploy/nginx.conf`](deploy/nginx.conf) is an example for nginx installed on the same computer. It adds HTTPS and limits
+requests that carry a login to 1 per second per address, with bursts of 20; the rest get a 429. Events are not limited.
+
+An attacker with many addresses gets that limit for each one, so use a long random admin password, such as the output of
+`openssl rand -base64 24`.
+
 ## Send an event
 
 Create a source and give it a destination. Each has its own signing secret, shown only in that response: the source's is
@@ -188,5 +196,6 @@ and succeeded on the second attempt; the destination received it twice, as descr
   destination cannot block the others, but four at once still can.
 - **Storage grows** unless you set `RELAY_RETENTION_DAYS`, and dead letters are never deleted automatically.
 - **Destinations can be disabled but not edited or removed**, and new ones receive only later events.
-- **One admin account**, and no limit on how often someone can call the API or try a password.
+- **One admin account.** The relay itself does not limit how often someone can try a password; the
+  [example proxy](#put-it-on-the-internet) does.
 - **Signature format.** Services with their own format, such as GitHub and Stripe, cannot send to the relay directly.
