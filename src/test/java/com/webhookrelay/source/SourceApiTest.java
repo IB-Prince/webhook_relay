@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 
 import java.util.Base64;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
 
 import com.jayway.jsonpath.JsonPath;
@@ -160,6 +161,30 @@ class SourceApiTest {
 			"https://user:pass@93.184.215.14/x", "https://does-not-exist.invalid/x" })
 	void unusableUrlIsRejected(String url) throws Exception {
 		assertProblem(addDestination(read(createSource(uniqueName()), "$.id"), url), 422);
+	}
+
+	@Test
+	void nonAsciiUrlIsRejectedWhateverItsLength() throws Exception {
+		String source = read(createSource(uniqueName()), "$.id");
+		var random = new Random(1); // varied characters, because PostgreSQL compresses repeated ones
+		String longPath = random.ints(2000, 0x4E00, 0x9FA5)
+			.collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+			.toString();
+		for (String path : List.of("caf\u00e9", longPath)) {
+			var response = addDestination(source, "https://93.184.215.14/" + path);
+			assertProblem(response, 422);
+			assertThat(response).bodyJson().extractingPath("$.detail").asString().contains("percent-encoded");
+		}
+	}
+
+	@Test
+	void theLongestAllowedUrlIsAccepted() throws Exception {
+		String source = read(createSource(uniqueName()), "$.id");
+		String start = "https://93.184.215.14/";
+		String path = new Random(1).ints(2048 - start.length(), 'a', 'z' + 1)
+			.collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+			.toString();
+		assertThat(addDestination(source, start + path)).hasStatus(201);
 	}
 
 	@Test

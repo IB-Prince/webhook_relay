@@ -24,6 +24,10 @@ class DestinationUrlPolicy {
 	}
 
 	void check(String url) {
+		// The sender would garble these characters and post to a different path.
+		if (url.chars().anyMatch((c) -> c > 127)) {
+			throw rejected("The URL must use only ASCII characters; others must be percent-encoded");
+		}
 		URI uri;
 		try {
 			uri = new URI(url);
