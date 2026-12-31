@@ -2,9 +2,11 @@ FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
+# A layer of its own, so a change in src does not download everything again. Railway rejects a plain cache mount.
+RUN sh mvnw -B -q dependency:go-offline
 COPY src src
 # Tests need Docker, so they run in CI and not in this build.
-RUN --mount=type=cache,target=/root/.m2 sh mvnw -B -q package -DskipTests
+RUN sh mvnw -B -q package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app

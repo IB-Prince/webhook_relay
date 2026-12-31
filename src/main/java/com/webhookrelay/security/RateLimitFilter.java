@@ -67,6 +67,9 @@ class RateLimitFilter extends OncePerRequestFilter {
 
 	}
 
+	/** Asked by the platform all the time. It is cheap, and refusing it would get the application restarted. */
+	private static final String HEALTH_CHECK = "/actuator/health/liveness";
+
 	private final JsonMapper json;
 
 	private final InstantSource clock;
@@ -96,6 +99,10 @@ class RateLimitFilter extends OncePerRequestFilter {
 		Limit limit = limitFor(request);
 		// Senders may use this header for themselves, and the relay does not read it there.
 		boolean login = limit != Limit.INGEST && request.getHeader(HttpHeaders.AUTHORIZATION) != null;
+		if (!login && request.getRequestURI().equals(HEALTH_CHECK)) {
+			chain.doFilter(request, response);
+			return;
+		}
 		if (!take(limit, visitor, response) || (login && !take(Limit.WRONG_PASSWORD, visitor, response))) {
 			return;
 		}

@@ -99,6 +99,18 @@ class RateLimitFilterTest {
 		}
 	}
 
+	/** Otherwise a flood of requests would make the platform think the application is broken and restart it. */
+	@Test
+	void theHealthCheckOfThePlatformIsNeverRefused() throws Exception {
+		assertThat(allowed(2000, "GET", "/actuator/health/liveness", "1.1.1.1")).isEqualTo(2000);
+		assertThat(allowed(300, "GET", "/actuator/health", "1.1.1.1")).as("this one uses the database").isEqualTo(240);
+		answer = 401;
+		for (int i = 0; i < 10; i++) {
+			send("GET", "/actuator/health/liveness", "2.2.2.2", "Basic wrong");
+		}
+		assertThat(send("GET", "/actuator/health/liveness", "2.2.2.2", "Basic wrong").getStatus()).isEqualTo(429);
+	}
+
 	@Test
 	void anUnusableAddressHeaderIsIgnored() throws Exception {
 		int allowed = 0;

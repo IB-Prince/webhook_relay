@@ -41,6 +41,8 @@ requests that carry a login to 1 per second per address, with bursts of 20; the 
 An attacker with many addresses gets that limit for each one, so use a long random admin password, such as the output of
 `openssl rand -base64 24`.
 
+To show the relay to visitors with sample data only, see [Put the demo on Railway](deploy-railway.md).
+
 ## What is sent and passed on
 
 Signatures follow [Standard Webhooks](https://www.standardwebhooks.com/): HMAC-SHA256 over `id.timestamp.body`, using the
