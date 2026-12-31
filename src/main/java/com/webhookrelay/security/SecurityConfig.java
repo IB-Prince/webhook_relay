@@ -1,6 +1,7 @@
 package com.webhookrelay.security;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -75,6 +76,10 @@ public class SecurityConfig {
 		if (password.length() < 12) {
 			throw new InvalidSettingException("RELAY_ADMIN_PASSWORD must have at least 12 characters, but it has "
 					+ password.length() + ".");
+		}
+		int bytes = password.getBytes(StandardCharsets.UTF_8).length;
+		if (bytes > 72) { // the limit of bcrypt
+			throw new InvalidSettingException("RELAY_ADMIN_PASSWORD must have at most 72 bytes, but it has " + bytes + ".");
 		}
 		var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
 		return new InMemoryUserDetailsManager(

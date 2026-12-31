@@ -2,6 +2,7 @@ package com.webhookrelay;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 
 import org.junit.jupiter.api.Test;
@@ -66,6 +67,15 @@ class SecurityTest {
 	void shortAdminPasswordStopsStartup() {
 		assertThatIllegalArgumentException().isThrownBy(() -> new SecurityConfig().adminUser("admin", ""))
 			.withMessageContaining("RELAY_ADMIN_PASSWORD");
+	}
+
+	@Test
+	void adminPasswordTooLongForBcryptStopsStartupWithAClearMessage() {
+		String longest = "\u00e9".repeat(36); // 72 bytes in UTF-8
+		assertThatNoException().isThrownBy(() -> new SecurityConfig().adminUser("admin", longest));
+		assertThatIllegalArgumentException().isThrownBy(() -> new SecurityConfig().adminUser("admin", longest + "x"))
+			.withMessageContaining("RELAY_ADMIN_PASSWORD")
+			.withMessageContaining("72 bytes");
 	}
 
 }
