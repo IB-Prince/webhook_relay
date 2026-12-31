@@ -3,7 +3,9 @@ package com.webhookrelay.delivery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.net.InetAddress;
@@ -63,6 +65,8 @@ class DeliveryWorkerTest {
 
 	private HttpServer destination;
 
+	private WebhookSender sender;
+
 	private DeliveryWorker worker;
 
 	@BeforeEach
@@ -94,7 +98,7 @@ class DeliveryWorkerTest {
 		destination.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 		destination.start();
 		when(secrets.findForDestination(any())).thenReturn(Optional.of(new byte[32]));
-		var sender = new WebhookSender(InetAddressFilter.externalAddresses().or("127.0.0.0/8"), Duration.ofSeconds(5));
+		sender = new WebhookSender(InetAddressFilter.externalAddresses().or("127.0.0.0/8"), Duration.ofSeconds(5));
 		worker = new DeliveryWorker(queue, sender, secrets, Duration.ofSeconds(30));
 	}
 
@@ -124,6 +128,36 @@ class DeliveryWorkerTest {
 		jdbc.sql("UPDATE delivery SET next_attempt_at = now()").update();
 		worker.deliverDue();
 		assertThat(statuses()).containsExactly("PENDING", "SUCCEEDED");
+	}
+
+	@Test
+	void aDeliveryClaimedWhileStoppingIsStillSent() throws Exception {
+		insertDeliveries(1);
+		var claimed = new CountDownLatch(1);
+		var stopStarted = new CountDownLatch(1);
+		var slowQueue = spy(queue);
+		doAnswer((call) -> {
+			var delivery = call.callRealMethod();
+			claimed.countDown();
+			await(stopStarted);
+			return delivery;
+		}).when(slowQueue).claim(any());
+		worker = new DeliveryWorker(slowQueue, sender, secrets, Duration.ofSeconds(30));
+		startInBackground();
+		assertThat(claimed.await(5, TimeUnit.SECONDS)).isTrue();
+
+		var stopping = Thread.startVirtualThread(() -> {
+			try {
+				worker.stop();
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+		});
+		sleep(300); // time for stop() to get as far as it can
+		stopStarted.countDown();
+		assertThat(stopping.join(Duration.ofSeconds(10))).isTrue();
+		assertThat(statuses()).containsExactly("SUCCEEDED");
 	}
 
 	@Test

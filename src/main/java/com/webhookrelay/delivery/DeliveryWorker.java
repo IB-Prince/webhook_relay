@@ -70,6 +70,10 @@ class DeliveryWorker {
 	void deliverDue() throws InterruptedException {
 		while (!stopping) {
 			freeSlots.acquire();
+			if (stopping) {
+				freeSlots.release();
+				return;
+			}
 			finished.drainPermits();
 			Set<UUID> full = fullDestinations();
 			Optional<ClaimedDelivery> delivery = Optional.empty();
@@ -159,14 +163,18 @@ class DeliveryWorker {
 			.log("Delivery is now a dead letter: it will not be sent again unless it is replayed");
 	}
 
-	/** Lets running requests finish. Anything cut off is recovered when its lease expires. */
+	/**
+	 * Lets running requests finish. A claim holds a slot too, so having every slot means nothing is claimed or running.
+	 * Anything cut off is recovered when its lease expires.
+	 */
 	@PreDestroy
 	void stop() throws InterruptedException {
 		stopping = true;
-		threads.shutdown();
-		if (!threads.awaitTermination(20, TimeUnit.SECONDS)) {
+		if (!freeSlots.tryAcquire(WebhookSender.MAX_CONCURRENT, 20, TimeUnit.SECONDS)) {
 			log.warn("Stopped before every delivery finished; they will be sent again");
+			return;
 		}
+		freeSlots.release(WebhookSender.MAX_CONCURRENT); // wakes a claim loop that waits for a slot, so it can end
 	}
 
 }
