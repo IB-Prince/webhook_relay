@@ -10,7 +10,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 2 # so crash recovery still runs while the worker is busy
+        size: 3 # so crash recovery still runs while the worker and the cleanup are busy
   mvc:
     problemdetails:
       enabled: true

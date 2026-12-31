@@ -47,6 +47,7 @@ Fill in `.env`:
 | `RELAY_ENCRYPTION_KEY` | Output of `openssl rand -hex 32`. Back it up: without it, stored signing secrets cannot be read |
 | `RELAY_PORT` | Port on your computer, 8080 by default |
 | `RELAY_ALLOWED_PRIVATE_ADDRESSES` | Empty by default. Private networks that destinations may use, such as `172.30.0.0/16` |
+| `RELAY_RETENTION_DAYS` | Empty by default, which keeps every event. At least 7. See [Delete old events](#delete-old-events) |
 
 Then start it:
 
@@ -127,6 +128,16 @@ curl -u admin http://localhost:8080/api/stats
 Each new dead letter is also logged as a warning. The health endpoint stays `UP`, because one broken receiver does not
 mean the relay is broken. The relay does not send alerts itself.
 
+## Delete old events
+
+Set `RELAY_RETENTION_DAYS=30` to delete events received more than 30 days ago, together with their attempts. The relay
+checks at startup and then every hour. Deleted events cannot be recovered or replayed.
+
+An event is deleted only if all its deliveries succeeded or it had no destination. Events with a waiting or dead delivery
+stay until it has been delivered, however old they are.
+
+After that the relay no longer knows the event's ID, so if the sender sends it again, it is delivered again.
+
 ## How it works
 
 1. **Receive.** The signature and a timestamp no more than 5 minutes off are checked. The event and one delivery per
@@ -175,7 +186,7 @@ and succeeded on the second attempt; the destination received it twice, as descr
   still have an old request in flight, which is one more reason for receivers to check `webhook-id`.
 - **Shared slots.** Each instance sends 10 requests at a time, at most 3 of them to one destination. One hanging
   destination cannot block the others, but four at once still can.
-- **Storage grows.** Events are never deleted automatically.
+- **Storage grows** unless you set `RELAY_RETENTION_DAYS`, and dead letters are never deleted automatically.
 - **Destinations can be disabled but not edited or removed**, and new ones receive only later events.
 - **One admin account**, and no limit on how often someone can call the API or try a password.
 - **Signature format.** Services with their own format, such as GitHub and Stripe, cannot send to the relay directly.

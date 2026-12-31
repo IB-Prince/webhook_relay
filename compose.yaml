@@ -25,6 +25,7 @@ services:
       RELAY_ADMIN_PASSWORD: ${RELAY_ADMIN_PASSWORD:?copy .env.example to .env and set it}
       RELAY_ENCRYPTION_KEY: ${RELAY_ENCRYPTION_KEY:?add it to .env, see .env.example}
       RELAY_ALLOWED_PRIVATE_ADDRESSES: ${RELAY_ALLOWED_PRIVATE_ADDRESSES:-}
+      RELAY_RETENTION_DAYS: ${RELAY_RETENTION_DAYS:-}
     stop_grace_period: 30s # lets running deliveries finish
     ports:
       # Local only: put a TLS proxy in front before exposing it.
